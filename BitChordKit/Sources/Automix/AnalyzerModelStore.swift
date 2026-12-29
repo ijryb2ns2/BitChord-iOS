@@ -21,12 +21,12 @@ public enum AnalyzerModelStore {
 
         public var fileName: String { rawValue + ".onnx" }
 
-        /// What the settings row says this download costs. Rounded, because the exact byte count
-        /// of a future release is not something to hard-code into a label.
-        public var approximateBytes: Int64 { self == .beats ? 4_600_000 : 9_100_000 }
+        /// Exactly what the release serves, so a download can be checked rather than trusted:
+        /// 9_054_206 and 4_533_252 bytes, measured 2026-12-29.
+        public var bytes: Int64 { self == .beats ? 4_533_252 : 9_054_206 }
 
         public var sizeLabel: String {
-            ByteCountFormatter.string(fromByteCount: approximateBytes, countStyle: .file)
+            ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
 
         public var purpose: String {
@@ -44,10 +44,16 @@ public enum AnalyzerModelStore {
         return base.appendingPathComponent("models", isDirectory: true)
     }
 
-    /// Where the app fetches from. Nil means "nothing configured", and ``download(_:)`` then says
-    /// so rather than failing with a bare URL error. The app sets this once at launch to the
-    /// release host that mirrors `Android's assets/models`.
-    nonisolated(unsafe) public static var downloadBaseURL: URL?
+    /// The host the models come from: the fork's own `main`, where the same two files the analyzers
+    /// open are published as plain bytes. Verified reachable on 2026-12-29 — HTTP 200, `content-length`
+    /// 9 054 206 and 4 533 252, matching the bytes on disk — so a fresh install fetches them without
+    /// anyone standing up a server first.
+    public static let hostedBase = URL(string: "https://raw.githubusercontent.com/ijryb2ns2/BitChord-iOS/main/BitChordKit/Sources/Automix/Models")!
+
+    /// Where the app fetches from: ``hostedBase`` unless a build points at a mirror. Nil means
+    /// "nothing configured", and ``download(_:)`` then says so rather than failing with a bare URL
+    /// error. The app may overwrite this once at launch.
+    nonisolated(unsafe) public static var downloadBaseURL: URL? = hostedBase
 
     /// The copy the listener downloaded, or nil when they have not.
     public static func installedURL(forName name: String) -> URL? {
@@ -96,16 +102,21 @@ public enum AnalyzerModelStore {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw AnalyzerModelError.badResponse(http.statusCode)
         }
-        guard data.count > 1024 else { throw AnalyzerModelError.truncated(bytes: data.count) }
+        guard data.count == Int(model.bytes) else { throw AnalyzerModelError.truncated(bytes: data.count) }
         let directory = try ensureDirectory()
         try data.write(to: directory.appendingPathComponent(model.fileName), options: .atomic)
         progress?(1)
     }
 
     private static func ensureDirectory() throws -> URL {
-        let directory = self.directory
+        var directory = self.directory
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // A model is re-downloadable; a listener's iCloud quota is not. Kept out of backups
+            // for the same reason a cache is.
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? directory.setResourceValues(values)
         }
         return directory
     }
