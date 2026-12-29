@@ -1134,7 +1134,11 @@ public enum InnerTubeParser {
         }
     }
 
-    private static func parseTwoRowItem(_ renderer: InnerTubeJSON?) -> ShelfItem? {
+    /// - Parameter keepsVideoCards: whether a widescreen music-video card is a result or clutter.
+    ///   The home feed treats it as clutter (the same upload also exists as a square catalogue
+    ///   track, and the card would open a video the player cannot follow); an artist page asked for
+    ///   its Videos shelf treats it as the result, and keeps it flagged as one.
+    private static func parseTwoRowItem(_ renderer: InnerTubeJSON?, keepsVideoCards: Bool = false) -> ShelfItem? {
         guard let renderer else { return nil }
         let title = renderer.o("title").runs()
         if title.isBlankText { return nil }
@@ -1149,8 +1153,13 @@ public enum InnerTubeParser {
         let thumbnails = renderer.o("thumbnailRenderer").o("musicThumbnailRenderer").o("thumbnail").a("thumbnails")
         let subtitle = renderer.o("subtitle").runs()
         // A card with no browse target is a playable track; widescreen art on one of those means
-        // it's a music-video upload rather than the catalogue track — drop it.
-        if resolvedBrowseId == nil, videoId != nil, thumbnails.isNotSquare() { return nil }
+        // it's a music-video upload rather than the catalogue track. Dropped unless the caller
+        // asked for videos, in which case the card is the answer and says so.
+        if resolvedBrowseId == nil, videoId != nil, thumbnails.isNotSquare() {
+            guard keepsVideoCards else { return nil }
+            return ShelfItem(title: title, subtitle: subtitle, thumbnailUrl: thumbnails.bestThumbnail(),
+                             videoId: videoId, browseId: nil, isVideo: true)
+        }
         // An album/playlist billed as a video chart/compilation is the same dead-end as in
         // parseBrowseItem. A plain track card is exempt: a song can legitimately be titled "Video
         // Games" without being a music-video upload.
