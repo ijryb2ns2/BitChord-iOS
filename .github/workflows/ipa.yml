@@ -27,7 +27,7 @@ permissions:
 
 concurrency:
   group: ipa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ipa:
@@ -39,14 +39,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # The image ships several Xcodes and none at /Applications/Xcode.app; take the newest.
+      # Hosted images ship several Xcodes and none at /Applications/Xcode.app; take the newest and
+      # say what was there, so a run that later fails on a missing SDK explains itself.
       - name: Pick the newest Xcode on the runner
         run: |
+          ls -d /Applications/Xcode*.app || true
           APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -z "$APP" ]; then echo "no Xcode in /Applications" >&2; ls /Applications >&2; exit 1; fi
           echo "Xcode: $APP" >> "$GITHUB_STEP_SUMMARY"
           echo "DEVELOPER_DIR=$APP/Contents/Developer" >> "$GITHUB_ENV"
-          "$APP/Contents/Developer/usr/bin/xcodebuild" -version
+          "$APP/Contents/Developer/usr/bin/xcodebuild" -version | tee -a "$GITHUB_STEP_SUMMARY"
+          "$APP/Contents/Developer/usr/bin/xcodebuild" -showsdks | tee -a "$GITHUB_STEP_SUMMARY"
           sw_vers
 
       # Second and later builds reuse the resolved packages and the compiled objects, which is
