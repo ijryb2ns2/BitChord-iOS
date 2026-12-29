@@ -102,7 +102,8 @@ struct AlbumPlaylistScreen: View {
                             .id("search")
                     }
                     if page.type == .album, let description = page.description, !description.isEmpty {
-                        AboutSection(title: L10n.aboutAlbum, text: description, palette: palette)
+                        DetailSectionHeading(title: L10n.aboutAlbum, palette: palette)
+                        ExpandableAboutSection(text: description, palette: palette)
                             .padding(.bottom, 12)
                     }
                     trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
