@@ -79,11 +79,26 @@ struct ShelfCard: View {
     let artwork: String?
     var isCircular = false
     var width: CGFloat = 150
+    /// A card that is a picture rather than a track, marked where a listener scans for it: on the
+    /// art. The mark is the only difference — the card keeps its square crop, because the shelf's
+    /// rhythm is the grid rather than the frame's aspect.
+    var isVideo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ArtworkImage(artwork, pixels: ArtworkSize.card, cornerRadius: isCircular ? width / 2 : 10)
                 .frame(width: width, height: width)
+                .overlay(alignment: .topLeading) {
+                    if isVideo {
+                        Image(systemName: "play.rectangle.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(5)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(6)
+                            .accessibilityHidden(true)
+                    }
+                }
             Text(title)
                 .font(AppTheme.Typeface.bodySmall.weight(.semibold))
                 .lineLimit(2)
@@ -128,7 +143,8 @@ struct ShelfCarousel: View {
 
     private func card(_ item: ShelfItem) -> some View {
         let isArtist = item.browseId.map { BrowseType.of(browseId: $0) == .artist } ?? false
-        return ShelfCard(title: item.title, subtitle: item.subtitle, artwork: item.thumbnailUrl, isCircular: isArtist)
+        return ShelfCard(title: item.title, subtitle: item.subtitle, artwork: item.thumbnailUrl, isCircular: isArtist,
+                         isVideo: item.isVideo == true)
             .contentShape(Rectangle())
             .onTapGesture { tap(item) }
             .onLongPressGesture(minimumDuration: 0.4) {
