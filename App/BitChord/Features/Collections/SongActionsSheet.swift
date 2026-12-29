@@ -15,8 +15,8 @@ import Theming
 /// hidden signed out and for a file on the device, which has no YouTube identity to rate, except
 /// remove from this playlist on a playlist kept on this device; the
 /// download row carrying the download's whole life; start radio, play next, add to queue; open
-/// album and open artist when the track knows them (resolved on the fly from the player); the
-/// player's sleep timer and lyrics offset; share; and the player's copy-log row.
+/// album and open artist when the track knows them (resolved on the fly from the player);
+/// the player's Automix overview, sleep timer and lyrics offset; share; and the player's copy-log row.
 struct SongActionsSheet: View {
     let song: Song
 
@@ -24,6 +24,7 @@ struct SongActionsSheet: View {
     @Environment(PlayerController.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var pickingSleepTimer = false
+    @State private var showingAutomixOverview = false
     @State private var links: Song?
     @State private var resolvingLinks = false
 
@@ -65,6 +66,9 @@ struct SongActionsSheet: View {
             await store.loadSongMenu(song.videoId)
         }
         .task(id: song.videoId) { await resolveLinksIfNeeded() }
+        .sheet(isPresented: $showingAutomixOverview) {
+            AutomixOverviewSheet(videoId: song.videoId, title: song.title)
+        }
         .onDisappear {
             // A failure is worth stating once, not again next week.
             if case .failed = store.service.downloadState(song.videoId) { store.service.dismissDownloadFailure(song.videoId) }
@@ -163,6 +167,11 @@ struct SongActionsSheet: View {
             }
         }
         if fromPlayer {
+            // What Automix measured for this track, read from the same store the planner reads.
+            SheetActionRow(symbol: "metronome", label: "Automix overview", accent: palette.accentColor,
+                           identifier: "songActions.automixOverview") {
+                showingAutomixOverview = true
+            }
             SheetActionRow(symbol: AppSymbol.sleepTimer, label: L10n.sleepTimer, value: sleepTimerStatus,
                            accent: palette.accentColor, identifier: "songActions.sleepTimer") {
                 pickingSleepTimer = true
