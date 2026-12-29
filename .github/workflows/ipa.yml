@@ -32,15 +32,18 @@ concurrency:
 jobs:
   ipa:
     name: Build IPA
-    runs-on: macos-latest
+    # The macOS 27 image is the only hosted one carrying Xcode 27 (27.0 to 27.3); macos-latest is
+    # still the macOS 26 image with Xcode 26.6 and iOS 26.5 SDKs, which the README rules out.
+    # It is a separate pool from macos-latest, whose arm64 capacity kept refusing the job.
+    runs-on: macos-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Hosted images ship several Xcodes and none at /Applications/Xcode.app; take the newest and
-      # say what was there, so a run that later fails on a missing SDK explains itself.
+      # Hosted images ship several Xcodes; take the newest and say what was there, so a run that
+      # later fails on a missing SDK explains itself in the summary instead of in a guess.
       - name: Pick the newest Xcode on the runner
         run: |
           ls -d /Applications/Xcode*.app || true
@@ -100,5 +103,5 @@ jobs:
         run: |
           TAG="$WANTED_TAG"
           if [ -z "$TAG" ]; then TAG="ipa-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"; fi
-          NOTES="Unsigned IPA built from commit ${GITHUB_SHA} on $(date -u +%Y-%m-%dT%H:%M:%SZ). Sideload it with AltStore, SideStore or Sideloadly; the file is ad-hoc signed only, so the sideloader re-signs it with your own Apple ID. A free Apple ID signs for 7 days and 3 apps at a time."
+          NOTES="Unsigned IPA built from commit ${GITHUB_SHA} on $(date -u +%Y-%m-%dT%H:%M:%SZ). Sideload it with AltStore, SideStore or Sideloadly; the file is ad-hoc signed only, so the sideloader re-signs it with your own Apple ID. A free Apple ID signs for 7 days and 3 apps at a time and this app ships two extensions, so a paid developer account is the sturdier route."
           gh release create "$TAG" "$FILE" "$FILE.sha256" --title "BitChord IPA $TAG" --notes "$NOTES"
