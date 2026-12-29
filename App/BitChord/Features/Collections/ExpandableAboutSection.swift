@@ -39,7 +39,7 @@ struct ExpandableAboutSection: View {
                 }
             if isLong {
                 Button {
-                    Haptics.shared.play(expanded ? .collapse : .expand)
+                    Haptics.shared.play(expanded ? .tap : .expand)
                     withAnimation(.easeInOut(duration: 0.28)) { expanded.toggle() }
                 } label: {
                     Text(expanded ? "Show less" : "More")
