@@ -1,8 +1,9 @@
 import BitChordCore
 import SwiftUI
 
-// Ports ui/components/MiniPlayer.kt: the frosted bar above the tab bar. Play/pause, next, a
-// horizontal swipe to change track, and a tap that opens Now Playing.
+// Ports ui/components/MiniPlayer.kt: the frosted bar above the tab bar. The transport carries what
+// the desktop bar carries — shuffle, previous, play/pause, next — around the artwork, a horizontal
+// swipe to change track, and a tap that opens Now Playing.
 
 /// What a horizontal drag on the mini player does when it ends (Android's `miniPlayerTrackSwipe`):
 /// left past the threshold is next, right is previous. Deciding on release means one long drag
@@ -53,7 +54,7 @@ struct MiniPlayer: View {
 
     private func content(_ song: Song) -> some View {
         let shape = Capsule(style: .continuous)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             ArtworkImage(song: song, pixels: ArtworkSize.row)
                 .frame(width: 40, height: 40)
                 .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
@@ -79,14 +80,16 @@ struct MiniPlayer: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .offset(x: dragOffset * 0.35)
 
+            shuffleButton
+            previousButton
             playPauseButton
             Button {
                 Haptics.shared.play(.skipNext)
                 player.next()
             } label: {
                 Image(systemName: AppSymbol.next)
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 40, height: 40)
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 34, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -129,11 +132,56 @@ struct MiniPlayer: View {
         .accessibilityAction(named: Text(L10n.nowPlaying)) { router.nowPlaying.open() }
     }
 
+    /// Shuffle, as the desktop bar carries it: lit while it is on, and its state is never inferred
+    /// from the order — the player owns that.
+    private var shuffleButton: some View {
+        Button {
+            Haptics.shared.play(.toggleOn)
+            player.toggleShuffle()
+        } label: {
+            Image(systemName: "shuffle")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(player.shuffleEnabled ? Color.accentColor : Color.primary.opacity(0.55))
+                .frame(width: 30, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(player.controlsLocked)
+        .opacity(player.controlsLocked ? 0.3 : 1)
+        .accessibilityLabel(L10n.shuffle)
+        .accessibilityAddTraits(player.shuffleEnabled ? .isSelected : [])
+        .accessibilityIdentifier("miniPlayer.shuffle")
+    }
+
+    /// Back, lit only once the track is far enough in to restart, exactly as the player's own row
+    /// decides it (`PlayerTransportState.previousEnabled`).
+    private var previousButton: some View {
+        let enabled = PlayerTransportState.previousEnabled(
+            controlsLocked: player.controlsLocked,
+            hasPrevious: player.hasPrevious,
+            position: player.position
+        )
+        return Button {
+            Haptics.shared.play(.skipPrevious)
+            player.previous()
+        } label: {
+            Image(systemName: "backward.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 34, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+        .accessibilityLabel(L10n.widgetPrevious)
+        .accessibilityIdentifier("miniPlayer.previous")
+    }
+
     @ViewBuilder
     private var playPauseButton: some View {
         if player.isBuffering && player.playWhenReady {
             ProgressView()
-                .frame(width: 40, height: 40)
+                .frame(width: 38, height: 40)
                 .accessibilityIdentifier("miniPlayer.loading")
         } else {
             Button {
@@ -141,8 +189,8 @@ struct MiniPlayer: View {
                 player.togglePlayPause()
             } label: {
                 Image(systemName: player.playWhenReady ? AppSymbol.pause : AppSymbol.play)
-                    .font(.system(size: 24, weight: .semibold))
-                    .frame(width: 40, height: 40)
+                    .font(.system(size: 22, weight: .semibold))
+                    .frame(width: 38, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
