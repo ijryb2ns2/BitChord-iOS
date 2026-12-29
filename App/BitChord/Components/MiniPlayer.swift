@@ -2,8 +2,8 @@ import BitChordCore
 import SwiftUI
 
 // Ports ui/components/MiniPlayer.kt: the frosted bar above the tab bar. The transport carries what
-// the desktop bar carries — shuffle, previous, play/pause, next — around the artwork, a horizontal
-// swipe to change track, and a tap that opens Now Playing.
+// the desktop bar carries — shuffle, previous, play/pause, next, repeat — around the artwork, a
+// horizontal swipe to change track, and a tap that opens Now Playing.
 
 /// What a horizontal drag on the mini player does when it ends (Android's `miniPlayerTrackSwipe`):
 /// left past the threshold is next, right is previous. Deciding on release means one long drag
@@ -54,7 +54,7 @@ struct MiniPlayer: View {
 
     private func content(_ song: Song) -> some View {
         let shape = Capsule(style: .continuous)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             ArtworkImage(song: song, pixels: ArtworkSize.row)
                 .frame(width: 40, height: 40)
                 .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
@@ -88,8 +88,8 @@ struct MiniPlayer: View {
                 player.next()
             } label: {
                 Image(systemName: AppSymbol.next)
-                    .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 34, height: 40)
+                    .font(.system(size: 19, weight: .semibold))
+                    .frame(width: 32, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -97,6 +97,7 @@ struct MiniPlayer: View {
             .opacity(player.controlsLocked ? 0.3 : 1)
             .accessibilityLabel(L10n.widgetNext)
             .accessibilityIdentifier("miniPlayer.next")
+            repeatButton
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -139,7 +140,7 @@ struct MiniPlayer: View {
             Haptics.shared.play(.toggleOn)
             player.toggleShuffle()
         } label: {
-            Image(systemName: "shuffle")
+            Image(systemName: AppSymbol.shuffle)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(player.shuffleEnabled ? Color.accentColor : Color.primary.opacity(0.55))
                 .frame(width: 30, height: 40)
@@ -148,7 +149,7 @@ struct MiniPlayer: View {
         .buttonStyle(.plain)
         .disabled(player.controlsLocked)
         .opacity(player.controlsLocked ? 0.3 : 1)
-        .accessibilityLabel(L10n.shuffle)
+        .accessibilityLabel(player.shuffleEnabled ? L10n.shuffleOn : L10n.shuffleOff)
         .accessibilityAddTraits(player.shuffleEnabled ? .isSelected : [])
         .accessibilityIdentifier("miniPlayer.shuffle")
     }
@@ -165,9 +166,9 @@ struct MiniPlayer: View {
             Haptics.shared.play(.skipPrevious)
             player.previous()
         } label: {
-            Image(systemName: "backward.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .frame(width: 34, height: 40)
+            Image(systemName: AppSymbol.previous)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 32, height: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -181,7 +182,7 @@ struct MiniPlayer: View {
     private var playPauseButton: some View {
         if player.isBuffering && player.playWhenReady {
             ProgressView()
-                .frame(width: 38, height: 40)
+                .frame(width: 36, height: 40)
                 .accessibilityIdentifier("miniPlayer.loading")
         } else {
             Button {
@@ -189,14 +190,40 @@ struct MiniPlayer: View {
                 player.togglePlayPause()
             } label: {
                 Image(systemName: player.playWhenReady ? AppSymbol.pause : AppSymbol.play)
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 38, height: 40)
+                    .font(.system(size: 21, weight: .semibold))
+                    .frame(width: 36, height: 40)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.playWhenReady ? L10n.pause : L10n.play)
             .accessibilityIdentifier("miniPlayer.playPause")
         }
+    }
+
+    /// Repeat, the bar's fifth control: off → all → one, drawn as the desktop bar draws it, with
+    /// the buzz marking the two edges of the cycle rather than every tap.
+    private var repeatButton: some View {
+        Button {
+            switch player.repeatMode {
+            case .off: Haptics.shared.play(.toggleOn)
+            case .one: Haptics.shared.play(.toggleOff)
+            case .all: Haptics.shared.play(.select)
+            }
+            player.cycleRepeatMode()
+        } label: {
+            Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(player.repeatMode == .off ? Color.primary.opacity(0.55) : Color.accentColor)
+                .frame(width: 30, height: 40)
+                .contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .disabled(player.controlsLocked)
+        .opacity(player.controlsLocked ? 0.3 : 1)
+        .accessibilityLabel(PlayerRepeatText.label(player.repeatMode))
+        .accessibilityAddTraits(player.repeatMode == .off ? [] : .isSelected)
+        .accessibilityIdentifier("miniPlayer.repeat")
     }
 
     /// The finger is read in the window's space because the bar itself moves under it.
