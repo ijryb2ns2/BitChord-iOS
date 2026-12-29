@@ -112,8 +112,10 @@ private struct SliderSheen: View {
 
 // MARK: - Scrubber
 
-/// The seek bar, with elapsed and remaining under it and the quality badge pinned between them.
-/// Its own view: the position ticks four times a second and only this should redraw with it.
+/// The seek bar, with elapsed and the track's whole length under it and the quality badge pinned
+/// between them. Android prints the total rather than the remaining time, so the bar answers "how
+/// long is this" as well as "how far in". Its own view: the position ticks four times a second and
+/// only this should redraw with it.
 struct PlayerScrubberView: View {
     let scrub: PlayerScrub
     var loading = false
@@ -142,6 +144,9 @@ struct PlayerScrubberView: View {
         let shown = scrub.shown(position: player.position, duration: duration)
         let labels = PlayerTime.labels(fraction: shown, duration: duration)
         let window = scrub.scrubbing ? nil : player.engine.transitionWindow.map { $0.start...$0.end }
+        // Inside the planned span the mixer is actually crossfading, which is what Android calls
+        // out with a Mixing chip: the bar's brighter stretch says where, this says when.
+        let mixing = window.map { player.position >= $0.lowerBound && player.position <= $0.upperBound } ?? false
         VStack(spacing: 0) {
             PlayerThinSlider(
                 value: shown,
@@ -161,7 +166,7 @@ struct PlayerScrubberView: View {
                 HStack {
                     Text(labels.elapsed)
                     Spacer()
-                    Text(duration > 0 ? labels.remaining : "--:--")
+                    Text(duration > 0 ? PlayerClockText.text(duration) : "--:--")
                 }
                 .font(.caption.weight(.medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.55))
@@ -181,6 +186,8 @@ struct PlayerScrubberView: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
+                } else if mixing {
+                    MixingChip()
                 } else if let badge {
                     PlayerQualityBadgeView(badge: badge)
                         .padding(.horizontal, 44)
@@ -191,8 +198,9 @@ struct PlayerScrubberView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(networkRetryAt != nil ? L10n.youtubeNetworkLimited
             : refusalHint ? L10n.youtubeNetworkRefusing
+            : mixing ? "Mixing"
             : badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
-        .accessibilityValue("\(labels.elapsed), \(labels.remaining)")
+        .accessibilityValue("\(labels.elapsed), \(PlayerClockText.text(duration))")
         .accessibilityAdjustableAction { direction in
             let step: TimeInterval = 10
             let target = direction == .increment ? player.position + step : max(player.position - step, 0)
@@ -205,6 +213,45 @@ struct PlayerScrubberView: View {
         .onChange(of: player.currentSong?.id) {
             scrub.trackDidChange()
         }
+    }
+}
+
+/// "Mixing", the state the bar is in while Automix is running a planned transition. A pulsing dot
+/// rather than a spinner: the mix is not loading, it is happening.
+struct MixingChip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(Color.white)
+                .frame(width: 5, height: 5)
+                .opacity(0.9)
+                .scaleEffect(reduceMotion ? 1 : 1)
+            Text("Mixing")
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Color.white.opacity(0.16)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Mixing")
+        .accessibilityIdentifier("nowPlaying.mixing")
+    }
+}
+
+/// `m:ss` for anything under an hour, `h:mm:ss` above it, and an hour figure with no minutes
+/// dropped. Android prints the same shape on the scrubber's right edge.
+enum PlayerClockText {
+    static func text(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "--:--" }
+        let total = Int(seconds.rounded())
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, secs) }
+        return String(format: "%d:%02d", minutes, secs)
     }
 }
 
