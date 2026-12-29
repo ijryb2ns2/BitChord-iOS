@@ -7,10 +7,10 @@ import SwiftUI
 /// What's playing, then each section in running order — what the listener queued ("Next in
 /// queue", with Clear), the album or playlist ("Next from …"), and AutoPlay's suggestions under
 /// their own heading. Tap a row to jump to it, drag it by its handle to reorder it within its own
-/// section — a drag never leaves its section, and the playing row doesn't move — tap its ✕ to
-/// remove it. (Android drew the lifted row itself over a LazyColumn; a List's own reordering is
-/// the native equivalent, and it is started from the same handle.) While a Listen Together host holds the controls the queue
-/// is there to be looked at, not worked.
+/// section — a drag never leaves its section, and the playing row doesn't move — tap its ✕, or
+/// swipe it away, to remove it. (Android drew the lifted row itself over a LazyColumn; a List's
+/// own reordering is the native equivalent, and it is started from the same handle.) While a
+/// Listen Together host holds the controls the queue is there to be looked at, not worked.
 ///
 /// Drawn in white over the player's backdrop, and scrolls back to the top on a track change.
 struct QueuePanel: View {
@@ -130,6 +130,18 @@ struct QueuePanel: View {
             QueueRowView(row: row, isCurrent: false, locked: locked, onJump: { jump(row) }, onRemove: { remove(row) })
                 .moveDisabled(locked)
                 .prefetchingCovers(after: index, in: rows) { [$0.song.thumbnailUrl] }
+                // Android's swipe-to-dismiss on the pending sections (the playing and previously
+                // played rows stay, as they do there): dragging a row left removes it, and a
+                // full-width swipe removes it without needing the ✕.
+                .swipeActions(edge: .trailing, allowsFullSwipe: !locked) {
+                    if !locked {
+                        Button(role: .destructive) {
+                            remove(row)
+                        } label: {
+                            Label(L10n.removeFromQueue, systemImage: "trash")
+                        }
+                    }
+                }
         }
         .onMove { offsets, destination in
             move(in: rows, offsets: offsets, destination: destination)
@@ -201,8 +213,8 @@ private struct QueueRowView: View {
                     .padding(.leading, -4)
                     .accessibilityHidden(true)
             }
-            // Clipped to its 44pt square as Android's AsyncImage is: ArtworkImage lays out at the
-            // filled image's own aspect ratio, so wide (video) art otherwise spills over the title.
+            // Clipped to its 44pt square as Android's AsyncImage is: ArtworkImage lays out at
+            // the filled image's own aspect ratio, so wide (video) art otherwise spills over the title.
             ArtworkImage(song: row.song, pixels: ArtworkSize.row, cornerRadius: 6)
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
