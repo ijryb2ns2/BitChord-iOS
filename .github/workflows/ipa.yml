@@ -1,0 +1,88 @@
+# Builds the app into an unsigned IPA on a GitHub-hosted Mac and publishes it as a release asset,
+# so an IPA can be produced from a phone or a Windows machine, with no Mac at hand.
+#
+# Actions -> IPA -> Run workflow. The run leaves:
+#   * the artifact "BitChord-ipa" (the .ipa and its .sha256), and
+#   * a release tagged ipa-<date>-<run> carrying the same files.
+#
+# The IPA is ad-hoc signed only. AltStore, SideStore or Sideloadly re-sign it with the tester's own
+# Apple ID (a free account signs for 7 days and 3 apps at a time).
+name: IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish under (empty: ipa-<date>-<run>)
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ipa.yml
+      - scripts/make-ipa.sh
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Build IPA
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image ships several Xcodes and none at /Applications/Xcode.app; take the newest.
+      - name: Pick the newest Xcode on the runner
+        run: |
+          APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APP" ]; then echo "no Xcode in /Applications" >&2; ls /Applications >&2; exit 1; fi
+          echo "Xcode: $APP" >> "$GITHUB_STEP_SUMMARY"
+          echo "DEVELOPER_DIR=$APP/Contents/Developer" >> "$GITHUB_ENV"
+          "$APP/Contents/Developer/usr/bin/xcodebuild" -version
+          sw_vers
+
+      - name: Build the IPA
+        run: |
+          set -o pipefail
+          JOBS="$(sysctl -n hw.ncpu)" scripts/make-ipa.sh
+
+      - name: Collect the IPA and its checksum
+        id: ipa
+        run: |
+          FILE=$(ls -1 build/*.ipa | head -1)
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          shasum -a 256 "$FILE" > "$FILE.sha256"
+          cat "$FILE.sha256"
+          {
+            echo "### $(basename "$FILE")"
+            echo '```'
+            cat "$FILE.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BitChord-ipa
+          path: build/*.ipa*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FILE: ${{ steps.ipa.outputs.file }}
+          WANTED_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="$WANTED_TAG"
+          if [ -z "$TAG" ]; then TAG="ipa-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"; fi
+          NOTES="Unsigned IPA built from commit ${GITHUB_SHA} on $(date -u +%Y-%m-%dT%H:%M:%SZ). Sideload it with AltStore, SideStore or Sideloadly; the file is ad-hoc signed only, so the sideloader re-signs it with your own Apple ID. A free Apple ID signs for 7 days and 3 apps at a time."
+          gh release create "$TAG" "$FILE" "$FILE.sha256" --title "BitChord IPA $TAG" --notes "$NOTES"
