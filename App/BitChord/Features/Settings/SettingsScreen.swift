@@ -245,6 +245,18 @@ struct SettingsScreen: View {
             SettingsRow(symbol: "slider.horizontal.3", title: L10n.automixPerformance,
                         subtitle: L10n.automixPerformanceSubtitle,
                         value: settings.automixPerformanceMode.settingsLabel) { pickingAutomixPerformance = true }
+        case .analysisModels:
+            // Android ships both graphs in assets; here they are fetched, so the row is a list of
+            // what this device is missing rather than a switch that is already on.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Analysis models")
+                    .font(.subheadline.weight(.medium))
+                Text("Used by Automix transitions and by Karaoke's vocal split")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                AnalysisModelsRow()
+            }
+            .padding(.vertical, 4)
         case .skipSilence:
             // Android explains that silence skipping does nothing on its float output branch; on
             // iOS the detector runs in the app's own tap, so the plain subtitle is always true.
