@@ -101,9 +101,12 @@ struct AlbumPlaylistScreen: View {
                         DetailSearchField(query: $query, focused: $searchFocused, palette: palette, onClose: closeSearch)
                             .id("search")
                     }
-                    if page.type == .album, let description = page.description, !description.isEmpty {
-                        DetailSectionHeading(title: L10n.aboutAlbum, palette: palette)
-                        ExpandableAboutSection(text: description, palette: palette)
+                    // Both a record and a playlist carry an editorial note, and Android's
+                    // DetailScreen shows either; iOS used to show only the album's, so a
+                    // curator's playlist arrived with no explanation of what it is for.
+                    if let description = page.description, !description.isEmpty {
+                        AboutSection(title: page.type == .album ? L10n.aboutAlbum : "About this playlist",
+                                     text: description, palette: palette)
                             .padding(.bottom, 12)
                     }
                     trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
