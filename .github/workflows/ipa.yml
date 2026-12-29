@@ -49,6 +49,19 @@ jobs:
           "$APP/Contents/Developer/usr/bin/xcodebuild" -version
           sw_vers
 
+      # Second and later builds reuse the resolved packages and the compiled objects, which is
+      # most of the wait after the queue itself.
+      - name: Cache Swift packages and build products
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .derived-release
+            ~/Library/Caches/org.swift.swiftpm
+          key: build-${{ runner.os }}-${{ hashFiles('BitChordKit/Package.resolved', 'BitChord.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.run_id }}
+          restore-keys: |
+            build-${{ runner.os }}-${{ hashFiles('BitChordKit/Package.resolved', 'BitChord.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            build-${{ runner.os }}-
+
       - name: Build the IPA
         run: |
           set -o pipefail
