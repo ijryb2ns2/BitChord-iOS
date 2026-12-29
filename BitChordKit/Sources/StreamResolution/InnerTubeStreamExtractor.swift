@@ -165,7 +165,11 @@ actor InnerTubeStreamExtractor {
                 permanent.append(reason)
                 if reason == .geoBlocked || reason == .removed { unavailable = true }
             case .playable:
-                let formats = response.audioFormats
+                // Which ladder this request is shopping in. A picture needs the video one; the
+                // audio walk has never looked at it, and mixing the two would let a muxed 360p
+                // stand in for a 320 kbps audio rung.
+                let formats: [PlayerResponse.Format]
+                if case .video = selection { formats = response.videoFormats } else { formats = response.audioFormats }
                 if selection.offersContainer(formats) { offered = true }
                 guard let format = selection.pick(from: formats) else {
                     // Direct links in another container say the client works; only this request can't use them.

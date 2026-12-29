@@ -85,22 +85,32 @@ public struct ResolvedYouTubeStream: Sendable, Hashable {
         self.expiresAt = expiresAt
     }
 
+    /// Whether these bytes carry a picture as well as a sound. YouTube names its video ladder
+    /// `video/mp4` and its audio ladder `audio/mp4`, so the prefix is the whole distinction.
+    public var isVideo: Bool { mimeType.hasPrefix("video/") }
+
     /// The container these bytes are actually in, which is not always what names them.
     ///
     /// Nothing here transcodes or remuxes, so the extension has to describe the bytes rather
     /// than the codec inside them. YouTube's Opus is Opus-in-WebM; naming that file `.opus`
     /// would promise an Ogg file and make it refuse to open elsewhere.
     public var downloadExtension: String {
-        (mimeType.contains("mp4") || mimeType.contains("m4a")) ? "m4a" : "webm"
+        if isVideo { return "mp4" }
+        return (mimeType.contains("mp4") || mimeType.contains("m4a")) ? "m4a" : "webm"
     }
 
     /// What a file store should be told this file is.
     public var downloadMimeType: String {
-        downloadExtension == "m4a" ? "audio/mp4" : "audio/webm"
+        switch downloadExtension {
+        case "mp4": return "video/mp4"
+        case "m4a": return "audio/mp4"
+        default: return "audio/webm"
+        }
     }
 
-    /// Whether `AVPlayer` can play these bytes. It cannot demux WebM, so only AAC-in-MP4 is.
-    public var isAVPlayerCompatible: Bool { downloadExtension == "m4a" }
+    /// Whether `AVPlayer` can play these bytes. It cannot demux WebM, so H.264-in-MP4 for a
+    /// picture and AAC-in-MP4 for a sound are the only two it takes.
+    public var isAVPlayerCompatible: Bool { downloadExtension == "m4a" || downloadExtension == "mp4" }
 
     /// Largest single range googlevideo reliably serves for this URL; see `StreamPlayerClient.rangeBytes(for:)`.
     public var rangeChunkBytes: Int64 { StreamPlayerClient.rangeBytes(for: url) }

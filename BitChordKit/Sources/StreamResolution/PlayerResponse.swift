@@ -82,6 +82,28 @@ struct PlayerResponse: Decodable {
         var isMP4Audio: Bool { mimeType?.hasPrefix("audio/mp4") == true }
         var isWebMOpus: Bool { mimeType?.hasPrefix("audio/webm") == true && mimeType?.contains("opus") == true }
 
+        var isVideo: Bool { mimeType?.hasPrefix("video/") == true }
+        var isMP4Video: Bool { mimeType?.hasPrefix("video/mp4") == true }
+        /// H.264, the only video codec `AVPlayer` demuxes out of YouTube's ladders.
+        var isAVC: Bool { mimeType?.contains("avc1") == true }
+
+        /// The vertical resolution behind an itag. The format objects carry no width or height,
+        /// so the ladder is named by itag exactly as Android's extractor named it.
+        var videoHeight: Int? {
+            switch itag {
+            case 160, 278: return 144
+            case 133, 242: return 240
+            case 134, 243: return 360
+            case 135, 244: return 480
+            case 136, 247, 298: return 720
+            case 137, 248, 299: return 1080
+            case 18: return 360
+            case 22: return 720
+            case 37: return 1080
+            default: return nil
+            }
+        }
+
         /// kbps as the Kotlin measured it: the average when given, the peak otherwise.
         var kbps: Int { (averageBitrate ?? bitrate ?? 0) / 1000 }
 
@@ -159,6 +181,12 @@ struct PlayerResponse: Decodable {
     /// read progressive streams) must not read as "no usable format".
     var audioFormats: [Format] {
         ((streamingData?.adaptiveFormats ?? []) + (streamingData?.formats ?? [])).filter(\.isAudio)
+    }
+
+    /// Every video rendition on offer, adaptive or progressive. The deck's own ceiling
+    /// (`resolveVideo`) decides which of these is worth taking.
+    var videoFormats: [Format] {
+        ((streamingData?.adaptiveFormats ?? []) + (streamingData?.formats ?? [])).filter(\.isVideo)
     }
 
     /// Loudness for `format`, falling back to the response-wide figure.
@@ -268,18 +296,28 @@ enum StreamSelection: Equatable, Sendable {
     case playback(maxKbps: Int)
     /// Download: the container the destination requires, under the download ceiling.
     case download(maxKbps: Int, requireM4a: Bool)
+    /// A picture to go with the sound: H.264-in-MP4 at or under `maxHeight`. AVPlayer demuxes
+    /// neither VP9 nor AV1, so those renditions are not offered at all rather than offered and
+    /// failed — the PC deck reaches the same limit (it falls back to auto on an unplayable pick).
+    case video(maxHeight: Int)
 
     var maxKbps: Int {
         switch self {
         case .playback(let kbps), .download(let kbps, _): return kbps
+        case .video: return .max
         }
     }
 
     func accepts(_ format: PlayerResponse.Format) -> Bool {
+        if case .video(let maxHeight) = self {
+            guard format.isVideo, format.isMP4Video, format.isAVC else { return false }
+            return (format.videoHeight ?? 0) <= maxHeight
+        }
         guard format.isAudio, !format.isAlternateRendition else { return false }
         switch self {
         case .playback: return format.isMP4Audio
         case .download(_, let requireM4a): return requireM4a ? format.isMP4Audio : format.isWebMOpus
+        case .video: return false
         }
     }
 
@@ -287,6 +325,13 @@ enum StreamSelection: Equatable, Sendable {
     /// carry a `url` or a `signatureCipher` count; SABR-only answers have neither.
     func pick(from formats: [PlayerResponse.Format]) -> PlayerResponse.Format? {
         let usable = formats.filter { accepts($0) && ($0.url != nil || $0.signatureCipher != nil || $0.cipher != nil) }
+        if case .video(let maxHeight) = self {
+            // The tallest rung under the cap that is also the cheapest at that height: a 720p
+            // at 1.5 Mbps and a 720p at 3 Mbps are the same picture, one costs twice the bytes.
+            let heights = usable.compactMap(\.videoHeight)
+            guard let tallest = heights.max() else { return nil }
+            return usable.filter { ($0.videoHeight ?? 0) == min(tallest, maxHeight) }.min(by: { $0.kbps < $1.kbps })
+        }
         return underCeiling(usable.map { (kbps: $0.kbps, value: $0) }, maxKbps: maxKbps)
     }
 

@@ -264,6 +264,28 @@ public actor StreamResolver {
         throw StreamResolutionError.downloadUnavailable(message: "No downloadable audio for this track")
     }
 
+    // MARK: - Picture
+
+    /// A video ladder for the track, at or under `maxHeight`, or a thrown reason.
+    ///
+    /// Not probed and not remembered. The picture is a follower — the sound is the master clock
+    /// and the deck tolerates a re-open — so paying a probe's bytes and latency before every MV
+    /// would cost the thing the picture is supposed to save. Nothing here touches the audio
+    /// cache either: its entries are picked under the playback ceiling.
+    public func resolveVideo(_ videoId: String, maxHeight: Int) async throws -> ResolvedYouTubeStream {
+        guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
+        var skip: Set<String> = []
+        for _ in 0..<max(1, configuration.catalog.count) {
+            switch await extractor.extract(videoId: videoId, selection: .video(maxHeight: maxHeight), skip: skip) {
+            case .networkBlocked(let error): throw error
+            case .found(let found): return found.resolved
+            case .exhausted(_, _, let detail, _):
+                throw StreamResolutionError.noPlayableStream(detail: detail)
+            }
+        }
+        throw StreamResolutionError.noPlayableStream(detail: "no client offered a video ladder")
+    }
+
     // MARK: - Walk
 
     private func coalescedResolve(_ videoId: String) async throws -> ResolvedYouTubeStream {
