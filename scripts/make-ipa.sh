@@ -9,8 +9,11 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 cd "$(dirname "$0")/.."
 
 DERIVED=.derived-release
+# The two skip flags are the ones the test workflow uses; without them a package plugin or macro
+# stops the build with a prompt that a CI run cannot answer.
 xcodebuild build -workspace BitChord.xcworkspace -scheme BitChord -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs "${JOBS:-3}" -quiet \
+  -skipPackagePluginValidation -skipMacroValidation \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 
 APP="$DERIVED/Build/Products/Release-iphoneos/BitChord.app"
