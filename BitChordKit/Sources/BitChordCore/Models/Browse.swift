@@ -136,12 +136,19 @@ public struct ShelfItem: Codable, Hashable, Sendable {
     public var videoId: String?
     public var browseId: String?
 
-    public init(title: String, subtitle: String, thumbnailUrl: String?, videoId: String?, browseId: String?) {
+    /// Whether this card is a picture as well as a sound — a music video in a shelf. Optional so a
+    /// shelf decoded from a response without the flag still decodes, and defaulted so every existing
+    /// call site keeps compiling.
+    public var isVideo: Bool?
+
+    public init(title: String, subtitle: String, thumbnailUrl: String?, videoId: String?, browseId: String?,
+                isVideo: Bool? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.thumbnailUrl = thumbnailUrl
         self.videoId = videoId
         self.browseId = browseId
+        self.isVideo = isVideo
     }
 }
 
