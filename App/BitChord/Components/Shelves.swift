@@ -56,7 +56,11 @@ extension ShelfItem {
     /// A card that plays a song, or opens a page (a shelf mixes both).
     var cardAction: ShelfCardAction? {
         if let videoId, !videoId.isEmpty {
-            return .play(Song(videoId: videoId, title: title, artist: subtitle, thumbnailUrl: thumbnailUrl))
+            var song = Song(videoId: videoId, title: title, artist: subtitle, thumbnailUrl: thumbnailUrl)
+            // A card marked as a picture plays as one: the mini player's tile becomes 16:9 and the
+            // deck follows the track, instead of the row quietly playing the audio of a video.
+            if isVideo == true { song.isVideo = true }
+            return .play(song)
         }
         if let browseId, !browseId.isEmpty {
             let item = BrowseItem(browseId: browseId, title: title, subtitle: subtitle, thumbnailUrl: thumbnailUrl,
