@@ -1,0 +1,165 @@
+import AVFoundation
+import BitChordCore
+import Observation
+import StreamResolution
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// The picture that follows the sound.
+///
+/// One `AVPlayer` holds the video rendition of the current track, muted, and a quarter-second loop
+/// pulls it back to the audio engine's clock. Audio is the master because that is what the listener
+/// is actually hearing: the engine owns the tap, the resampler and the crossfade, and the picture
+/// has nothing to contribute but a frame. This is also where the PC deck landed (`videoDeck.ts`):
+/// a jump past 0.35 s is a seek, anything smaller is nudged with playback rate, and a tenth of a
+/// second apart is close enough to leave alone.
+@MainActor
+@Observable
+final class VideoDeck {
+    /// Drift past this is dealt with by seeking rather than by bending time.
+    static let seekThreshold: TimeInterval = 0.35
+    /// Drift past this, under the seek threshold, is corrected by running the picture slightly
+    /// slow or fast. Two percent is below where a frame sequence reads as stuttering.
+    static let nudgeThreshold: TimeInterval = 0.02
+    static let nudgeRate: Float = 0.1
+    static let tick: Duration = .milliseconds(250)
+    /// The tallest rung iOS can decode: AVPlayer demuxes neither VP9 nor AV1, and YouTube stops
+    /// serving H.264 above 1080p in any case. The mini surface is bounded far lower by its own
+    /// layout (see `MiniPlayer`), which is a byte question rather than a decoder one.
+    static let maxHeight = 720
+
+    /// Whether a picture is up. Views read this to decide whether to open the video surface or
+    /// leave the artwork in place.
+    private(set) var isShowing = false
+    /// Why there is no picture, when there was supposed to be one.
+    private(set) var failure: String?
+    /// The item's own failures, for the same reason.
+    private(set) var itemFailed = false
+
+    let player = AVPlayer()
+
+    private var resolver: StreamResolver?
+    private var loadedVideoId: String?
+    private var syncTask: Task<Void, Never>?
+
+    func attach(_ resolver: StreamResolver) {
+        self.resolver = resolver
+    }
+
+    /// Follow the track the controller is on: open its picture when it has one, and close the
+    /// last one when it does not. Cheap to call repeatedly — a track already loaded is left alone.
+    func track(_ song: Song?, following controller: PlayerController) async {
+        guard let song, song.isVideo else {
+            teardown()
+            return
+        }
+        guard song.videoId != loadedVideoId else { return }
+        guard let resolver else {
+            failure = "No stream resolver attached"
+            return
+        }
+        loadedVideoId = song.videoId
+        failure = nil
+        itemFailed = false
+        isShowing = true
+        do {
+            let stream = try await resolver.resolveVideo(song.videoId, maxHeight: Self.maxHeight)
+            guard loadedVideoId == song.videoId else { return }
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: stream)))
+            player.isMuted = true
+            startFollowing(controller)
+        } catch {
+            isShowing = false
+            loadedVideoId = nil
+            failure = error.localizedDescription
+        }
+    }
+
+    /// Drop the picture, e.g. when the listener turns video off or the track is audio-only.
+    func teardown() {
+        syncTask?.cancel()
+        syncTask = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isShowing = false
+        loadedVideoId = nil
+        itemFailed = false
+    }
+
+    // MARK: - Clock
+
+    private func startFollowing(_ controller: PlayerController) {
+        syncTask?.cancel()
+        syncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.tick)
+                guard let self else { return }
+                self.align(to: controller)
+            }
+        }
+    }
+
+    /// One quarter-second's worth of correction.
+    private func align(to controller: PlayerController) {
+        guard player.currentItem != nil else { return }
+        if controller.isPlaying {
+            if player.rate == 0 { player.play() }
+        } else if player.rate != 0 {
+            player.pause()
+        }
+        let drift = player.currentTime().seconds - controller.position
+        guard drift.isFinite else { return }
+        if abs(drift) > Self.seekThreshold {
+            player.seek(to: CMTime(seconds: controller.position, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
+            if player.rate != 1 { player.rate = 1 }
+        } else if controller.isPlaying, abs(drift) > Self.nudgeThreshold {
+            player.rate = drift > 0 ? 1 - Self.nudgeRate : 1 + Self.nudgeRate
+        } else if player.rate != 1, controller.isPlaying {
+            player.rate = 1
+        }
+    }
+
+    private func asset(for stream: ResolvedYouTubeStream) -> AVURLAsset {
+        #if os(iOS)
+        // googlevideo compares the request with the client that minted the URL; without these
+        // headers the fetch is a 403 regardless of how fresh the URL is.
+        return AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.mediaHeaders])
+        #else
+        return AVURLAsset(url: stream.url)
+        #endif
+    }
+}
+
+#if canImport(UIKit)
+/// The layer-backed view the deck's player draws into.
+struct VideoSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerView {
+        let view = PlayerLayerView()
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerLayerView, context: Context) {
+        if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+    }
+}
+
+final class PlayerLayerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+    init() {
+        super.init(frame: .zero)
+        playerLayer.videoGravity = .resizeAspect
+        playerLayer.backgroundColor = UIColor.black.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+#endif
