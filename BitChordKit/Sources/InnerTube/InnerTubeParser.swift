@@ -323,10 +323,16 @@ public enum InnerTubeParser {
             if let carousel = section.o("musicCarouselShelfRenderer") {
                 let carouselHeader = carousel.o("header").o("musicCarouselShelfBasicHeaderRenderer")
                 let title = carouselHeader.o("title").runs()
-                if Patterns.videoWord.containsMatch(in: title) { continue }
                 let items = (carousel.a("contents") ?? [])
-                    .compactMap { parseTwoRowItem($0.o("musicTwoRowItemRenderer")) }
-                    .filter { $0.browseId != nil }
+                    .compactMap { parseTwoRowItem($0.o("musicTwoRowItemRenderer"), keepsVideoCards: true) }
+                    // A page card needs something to open; a video card is playable on its own and
+                    // says so, which is how it survives the browse-target filter.
+                    .filter { $0.browseId != nil || $0.isVideo == true }
+                // A shelf titled like a video chart is usually YouTube's clutter — unless the cards
+                // it holds are the videos themselves, which is exactly an artist's Videos shelf.
+                if Patterns.videoWord.containsMatch(in: title), !items.contains(where: { $0.isVideo == true }) {
+                    continue
+                }
                 let moreEndpoint: InnerTubeJSON? =
                     carouselHeader.o("title").a("runs")?.lazy.compactMap { $0.o("navigationEndpoint").o("browseEndpoint") }.first
                     ?? carouselHeader.o("moreContentButton").o("buttonRenderer").o("navigationEndpoint").o("browseEndpoint")
