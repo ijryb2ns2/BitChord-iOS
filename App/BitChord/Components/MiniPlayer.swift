@@ -4,6 +4,10 @@ import SwiftUI
 // Ports ui/components/MiniPlayer.kt: the frosted bar above the tab bar. The transport carries what
 // the desktop bar carries — shuffle, previous, play/pause, next, repeat — around the artwork, a
 // horizontal swipe to change track, and a tap that opens Now Playing.
+//
+// The artwork slot follows the desktop's LCD (app/src/shell/Lcd.tsx): a square 40 pt tile for a
+// song, and a 16:9 60×34 tile on black for a music video, which is where a live frame plays once
+// the video deck is up.
 
 /// What a horizontal drag on the mini player does when it ends (Android's `miniPlayerTrackSwipe`):
 /// left past the threshold is next, right is previous. Deciding on release means one long drag
@@ -55,12 +59,7 @@ struct MiniPlayer: View {
     private func content(_ song: Song) -> some View {
         let shape = Capsule(style: .continuous)
         return HStack(spacing: 6) {
-            ArtworkImage(song: song, pixels: ArtworkSize.row)
-                .frame(width: 40, height: 40)
-                .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
-                    router.nowPlaying.reportMiniArt(MiniArt(rect: rect, corner: AppTheme.artCorner), on: tab)
-                }
+            artworkSlot(song)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(song.title)
@@ -131,6 +130,27 @@ struct MiniPlayer: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("miniPlayer")
         .accessibilityAction(named: Text(L10n.nowPlaying)) { router.nowPlaying.open() }
+    }
+
+    /// The tile at the left: square for a song, 16:9 on black for a music video — the shape the
+    /// desktop LCD takes when the playing track has video, so the bar does not change size when the
+    /// cut switches between audio and video.
+    private func artworkSlot(_ song: Song) -> some View {
+        let video = song.isVideo
+        return ArtworkImage(song: song, pixels: ArtworkSize.row)
+            .frame(width: video ? 60 : 40, height: video ? 34 : 40)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(video ? Color.black : Color.clear)
+            )
+            .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
+                router.nowPlaying.reportMiniArt(MiniArt(rect: rect, corner: AppTheme.artCorner), on: tab)
+            }
+            .animation(.easeInOut(duration: 0.3), value: video)
+            .accessibilityLabel(song.isVideo ? "Video" : L10n.nowPlaying)
+            .accessibilityIdentifier("miniPlayer.artwork")
     }
 
     /// Shuffle, as the desktop bar carries it: lit while it is on, and its state is never inferred
