@@ -60,6 +60,12 @@ enum AutomixModel: String {
     var bundledURL: URL? {
         Bundle.module.url(forResource: rawValue, withExtension: "onnx", subdirectory: "Models")
     }
+
+    /// Where the session actually opens the graph: the copy the listener downloaded, then the
+    /// resource in the bundle, then nothing. The downloaded copy wins because it is the one the
+    /// settings screen promised to use, and because a build that still bundles a graph is the
+    /// development case, not the shipping one.
+    var resolvedURL: URL? { AnalyzerModelStore.installedURL(forName: rawValue) ?? bundledURL }
 }
 
 /// One lazily opened ONNX Runtime session over a model file.

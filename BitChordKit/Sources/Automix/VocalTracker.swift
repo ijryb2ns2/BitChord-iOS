@@ -43,7 +43,7 @@ final class VocalTracker: @unchecked Sendable {
 
     private let model: AutomixModelSession
 
-    init(modelURL: URL? = AutomixModel.vocals.bundledURL, threads: @escaping @Sendable () -> Int) {
+    init(modelURL: URL? = AutomixModel.vocals.resolvedURL, threads: @escaping @Sendable () -> Int) {
         model = AutomixModelSession(modelURL: modelURL, threads: threads)
     }
 
