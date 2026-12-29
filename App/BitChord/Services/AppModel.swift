@@ -86,6 +86,10 @@ final class AppModel {
     @ObservationIgnored let innerTube: InnerTubeClient
     @ObservationIgnored let repository: YTMusicRepository
     @ObservationIgnored let streamResolver: StreamResolver
+    /// The picture that follows the sound: one muted `AVPlayer` kept in step with the engine. Owned
+    /// here because it outlives every screen that draws it — the mini player, the full screen and
+    /// the landscape layout all read the same one.
+    @ObservationIgnored let videoDeck = VideoDeck()
     /// YouTube's own streams (the StreamResolution walk) as a StreamResolving.
     @ObservationIgnored let youTubeStreams: YouTubeStreamResolving
     /// The app's StreamResolving: add-ons, JioSaavn, modules and YouTube raced (Sources).
@@ -273,6 +277,7 @@ final class AppModel {
             auth: InnerTubeStreamAuth(client: innerTube)
         )
         youTubeStreams = YouTubeStreamResolving(resolver: streamResolver)
+        videoDeck.attach(streamResolver)
         sourceRegistry = SourceRegistry(environment: .live(
             settings: settings,
             youTubeSearch: InnerTubeSongSearch(repository: repository),

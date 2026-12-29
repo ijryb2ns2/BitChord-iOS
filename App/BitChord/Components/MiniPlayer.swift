@@ -40,6 +40,8 @@ struct MiniPlayer: View {
     @Environment(PlayerController.self) private var player
     @Environment(AppRouter.self) private var router
     @Environment(AppSettings.self) private var settings
+    /// The deck that turns a video track's 60×34 tile into a moving one.
+    @Environment(AppModel.self) private var app
 
     @State private var dragOffset: CGFloat = 0
     /// How far a pull has raised the bar (a rubber band on the finger's travel).
@@ -139,6 +141,20 @@ struct MiniPlayer: View {
         let video = song.isVideo
         return ArtworkImage(song: song, pixels: ArtworkSize.row)
             .frame(width: video ? 60 : 40, height: video ? 34 : 40)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                // The live frame sits over the still artwork, as the desktop LCD does: the shape is
+                // the same either way, so the bar does not move when the picture arrives or drops.
+                if video, app.videoDeck.isShowing {
+                    VideoSurface(player: app.videoDeck.player)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .task(id: song.videoId) {
+                await app.videoDeck.track(song, following: player)
+            }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
