@@ -67,6 +67,11 @@ struct NowPlayingScreen: View {
         // was still given the keyboard's inset and drew itself in the top half of the window.
         .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
+        // Nothing of the system's on top of the picture: the clock, the battery and the home
+        // indicator are not things the desktop player draws. The player is a surface of its own,
+        // so it hides them while it is up and the system puts them back when it closes.
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
         // Capped where the fixed-height strips (caption, lyric line, credits) still hold their text;
         // the sheets presented from here are outside the cap and scale fully.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
