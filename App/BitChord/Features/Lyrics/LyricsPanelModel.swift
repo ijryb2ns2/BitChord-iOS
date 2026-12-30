@@ -107,8 +107,14 @@ final class LyricsPanelModel {
 /// browsing flatten, INACTIVE_SCALE / PRESSED_SCALE). Pure, so the hierarchy is testable.
 enum LyricRowStyle {
     /// Indexed by distance from the playing line; the last entry stands for everything further.
+    /// Past and ahead are separate curves: what has been sung stays readable above the playing
+    /// line, and what is coming is held further back, the way the desktop panel reads.
+    static let pastAlpha: [Double] = [1, 0.74, 0.58, 0.45, 0.35]
+    static let aheadAlpha: [Double] = [1, 0.4, 0.3, 0.22, 0.16]
     static let falloffAlpha: [Double] = [1, 0.8, 0.7, 0.58, 0.46]
     static let falloffBlur: [CGFloat] = [0, 1, 1, 1.7, 2.4]
+    /// The past keeps its edges; only the lines still to come soften.
+    static let pastBlur: [CGFloat] = [0, 0, 0, 0, 0]
     static let browsingAlpha = 0.8
     static let inactiveScale: CGFloat = 0.98
     static let pressedScale: CGFloat = 0.96
@@ -126,14 +132,16 @@ enum LyricRowStyle {
         if !synced { return plainAlpha }
         if active { return 1 }
         if browsing { return browsingAlpha }
-        return falloffAlpha[step(forDistance: distance)]
+        let step = step(forDistance: distance)
+        return distance <= 0 ? pastAlpha[step] : aheadAlpha[step]
     }
 
     /// Blur only where the listener wants it and the page is following along; never on the
     /// playing line.
     static func blur(synced: Bool, active: Bool, browsing: Bool, distance: Int, blurEnabled: Bool) -> CGFloat {
         if !synced || !blurEnabled || browsing || active { return 0 }
-        return falloffBlur[min(step(forDistance: distance), falloffBlur.count - 1)]
+        let step = min(step(forDistance: distance), falloffBlur.count - 1)
+        return distance <= 0 ? pastBlur[step] : falloffBlur[step]
     }
 
     static func scale(pressed: Bool, active: Bool) -> CGFloat {

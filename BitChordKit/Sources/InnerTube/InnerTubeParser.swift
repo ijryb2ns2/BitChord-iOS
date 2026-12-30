@@ -640,7 +640,8 @@ public enum InnerTubeParser {
             // The row type word is the clean signal when present ("All" tab); otherwise a
             // music-video upload gives itself away with widescreen art where a catalogue track has
             // square album cover art.
-            isVideo: rowType == "video" || thumbnails.isNotSquare(),
+            isVideo: (rowType == "video" || thumbnails.isNotSquare())
+                && looksLikeMusicVideo(title: title, subtitle: parts.filter { !$0.isBlankText }.joined(separator: " ")),
             // Only playlist rows carry one; on an album or a search hit this is simply absent, which
             // is what makes "remove from playlist" offer itself exactly where it means something.
             setVideoId: renderer.o("playlistItemData").s("playlistSetVideoId"),
@@ -680,7 +681,8 @@ public enum InnerTubeParser {
             artistId: credits.artistId,
             albumId: credits.albumId,
             albumName: credits.albumName,
-            isVideo: rowType == "video" || thumbnails.isNotSquare(),
+            isVideo: (rowType == "video" || thumbnails.isNotSquare())
+                && looksLikeMusicVideo(title: title, subtitle: subtitle),
             isExplicit: hasExplicitBadge(renderer["subtitleBadges"])
         )
     }
@@ -1121,6 +1123,20 @@ public enum InnerTubeParser {
 
     private static let ownerIcons: Set<String> = ["DELETE", "EDIT"]
 
+    /// Words that give away an upload that is not the artist's music video. YouTube Music files
+    /// lyric videos, audio uploads and speed-ups under Videos too, and a widescreen thumbnail
+    /// cannot tell them apart from an official music video — the title can.
+    private static let notMusicVideoWords = [
+        "lyric", "lyrics", "official audio", "audio only", "visualizer", "visualiser",
+        "slowed", "sped up", "sped-up", "nightcore", "full album", "unofficial"
+    ]
+
+    /// Whether an upload reads as a music video rather than one of the re-uploads above.
+    static func looksLikeMusicVideo(title: String, subtitle: String) -> Bool {
+        let text = (title + " " + subtitle).lowercased()
+        return !notMusicVideoWords.contains { text.contains($0) }
+    }
+
     /// The playlists the account can be asked to add a track to.
     ///
     /// `FEmusic_liked_playlists` also carries the "New playlist" tile (no browse id), the Liked Music
@@ -1162,7 +1178,11 @@ public enum InnerTubeParser {
         // it's a music-video upload rather than the catalogue track. Dropped unless the caller
         // asked for videos, in which case the card is the answer and says so.
         if resolvedBrowseId == nil, videoId != nil, thumbnails.isNotSquare() {
-            guard keepsVideoCards else { return nil }
+            // A lyric video or audio upload is not a music video: an artist's Videos shelf asked
+            // for its videos should not answer with somebody's lyric upload.
+            guard keepsVideoCards, looksLikeMusicVideo(title: title, subtitle: subtitle.joined(separator: " ")) else {
+                return nil
+            }
             return ShelfItem(title: title, subtitle: subtitle, thumbnailUrl: thumbnails.bestThumbnail(),
                              videoId: videoId, browseId: nil, isVideo: true)
         }

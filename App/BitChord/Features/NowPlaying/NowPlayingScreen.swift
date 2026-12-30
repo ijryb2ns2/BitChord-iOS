@@ -113,6 +113,7 @@ struct NowPlayingScreen: View {
                 lookup: app.canvas
             )
         }
+        .onAppear { NowPlayingModel.current = model }
         .task(id: bestPartKey) {
             let lines = model.lyrics.lines
             await model.loadBestPart(

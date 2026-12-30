@@ -40,6 +40,14 @@ struct SongActionsSheet: View {
     /// share a link for.
     private var isOffline: Bool { song.localUri != nil }
 
+    /// Where this track's best part starts, when the open player has worked it out and the
+    /// setting allows it. The value lives on the player's model; the menu asks it rather than
+    /// redoing the analysis.
+    private var bestPartMs: Int64? {
+        guard AppSettings.shared.showBestPart else { return nil }
+        return NowPlayingModel.current?.bestPartStartMs(for: song)
+    }
+
     private var albumId: String? { nonEmpty(song.albumId) ?? nonEmpty(links?.albumId) }
     private var artistId: String? { nonEmpty(song.artistId) ?? nonEmpty(links?.artistId) }
 
@@ -84,6 +92,15 @@ struct SongActionsSheet: View {
         SheetDivider(color: palette.dividerColor)
 
         versionRows(palette: palette)
+
+        if fromPlayer, let bestPartMs {
+            SheetActionRow(symbol: "sparkles", label: L10n.bestPart, accent: palette.accentColor,
+                           identifier: "songActions.bestPart") {
+                close()
+                player.seek(to: Double(bestPartMs) / 1_000)
+                NowPlayingModel.current?.markBestPartHeard(for: song)
+            }
+        }
 
         let account = store.service.isSignedIn && !isOffline
         let removal = deviceRemoval

@@ -8,6 +8,7 @@ import SwiftUI
 /// be made again.
 struct KaraokeSettingsScreen: View {
     @State private var confirmingClear = false
+    @Environment(AppModel.self) private var app
     @State private var bytes: Int64 = KaraokeStore.bytesOnDisk()
     @State private var stems: Int = 0
 
@@ -15,6 +16,18 @@ struct KaraokeSettingsScreen: View {
 
     var body: some View {
         Form {
+            if let detail = app.karaoke.failureDetail {
+                Section {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("karaoke.failure")
+                } header: {
+                    Text("Last attempt")
+                }
+            }
+
             Section {
                 HStack {
                     Text("Vocal model")

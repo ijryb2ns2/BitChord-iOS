@@ -44,6 +44,9 @@ enum NowPlayingSheet: Identifiable, Hashable {
 @MainActor
 @Observable
 final class NowPlayingModel {
+    /// The open player's model, for the places that are handed no reference to it — the song menu
+    /// reads where the best part starts from here. Weak: the screen owns the model.
+    @ObservationIgnored static weak var current: NowPlayingModel?
     var panes: PlayerPaneState {
         didSet {
             if panes.pane != oldValue.pane { persistPane?(panes.pane.lastPlayerScreen) }

@@ -19,7 +19,7 @@ struct ArtworkFootOverlay: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
-        if visible && (settings.showBestPart || settings.showNerdStats) {
+        if visible && settings.showNerdStats {
             VStack(spacing: 0) {
                 if settings.showNerdStats {
                     PlayerNerdStatsOverlay(
@@ -32,9 +32,9 @@ struct ArtworkFootOverlay: View {
                         lockArt: app.currentCanvas.diagnostic
                     )
                 }
-                if settings.showBestPart {
-                    BestPartPill(song: song, model: model)
-                }
+                // The pill has moved into the song menu ("Best part"): the sleeve is the artwork,
+                // and a button over it was the one thing on the player that could not be put away.
+
             }
             .frame(width: rect.width, height: rect.height, alignment: .bottom)
             .scaleEffect(pose.scale)

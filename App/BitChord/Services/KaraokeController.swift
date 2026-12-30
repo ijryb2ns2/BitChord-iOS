@@ -37,6 +37,9 @@ final class KaraokeController {
     private(set) var phase: Phase = .off
     /// The track the instrumental belongs to. Nil whenever ``phase`` is ``off``.
     private(set) var activeVideoId: String?
+    /// What went wrong, in the words the error gave: the menu says only "Failed", this is what
+    /// the settings page prints so a report can name the step that broke.
+    private(set) var failureDetail: String?
 
     @ObservationIgnored private let separator = KaraokeSeparator()
     @ObservationIgnored private var job: Task<Void, Never>?
@@ -71,6 +74,7 @@ final class KaraokeController {
         guard activeVideoId == nil, !song.videoId.isEmpty, let player, let resolver else { return }
         original = song
         activeVideoId = song.videoId
+        failureDetail = nil
 
         if let cached = KaraokeStore.cachedStem(for: song.videoId) {
             swap(to: song, stem: cached, player: player)
@@ -78,6 +82,7 @@ final class KaraokeController {
         }
         guard AnalyzerModelStore.hasVocalsModel else {
             phase = .failed("The vocal model isn't downloaded. Settings → Analysis models.")
+            failureDetail = "No vocals model installed"
             activeVideoId = nil
             return
         }
@@ -94,6 +99,7 @@ final class KaraokeController {
                 let local = try await fetcher.localCopy(of: stream.url)
                 defer { try? FileManager.default.removeItem(at: local) }
 
+                Self.logger.info("Karaoke: separating \(song.videoId, privacy: .public) from \(local.lastPathComponent, privacy: .public)")
                 let stem = try await self.separator.separate(videoId: song.videoId, audio: local) { value in
                     Task { @MainActor [weak self] in
                         guard case .preparing = self?.phase else { return }
@@ -109,6 +115,9 @@ final class KaraokeController {
             } catch {
                 Self.logger.error("Karaoke failed: \(error.localizedDescription, privacy: .public)")
                 self.phase = .failed(error.localizedDescription)
+                self.failureDetail = error.localizedDescription
+                // Said once, above the mini player: the menu's row only has room for "Failed".
+                player.notice = QueueNotice(message: "Karaoke failed: \(error.localizedDescription)", symbol: nil)
                 self.activeVideoId = nil
             }
             self.job = nil
@@ -127,6 +136,7 @@ final class KaraokeController {
         original = nil
         activeVideoId = nil
         phase = .off
+        failureDetail = nil
     }
 
     /// The row with the instrumental behind it. Same `videoId` so the queue slot, the like state
