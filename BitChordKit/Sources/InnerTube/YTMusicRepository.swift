@@ -607,7 +607,9 @@ public final class YTMusicRepository: Sendable {
         var tracks = Self.page(of: try await client.browse("VL\(playlistId.removingPrefix("VL"))"))
         tracks.library = metadata.library
         tracks.header = metadata.header
-        tracks.description = metadata.description
+        // Either page can be the one carrying the blurb; the album header's copy wins when it has
+        // one, and the track listing's is kept rather than overwritten with nothing.
+        tracks.description = metadata.description ?? tracks.description
         return tracks
     }
 

@@ -909,11 +909,27 @@ public enum InnerTubeParser {
     /// the field also turns up directly on the header on some responses, so both are tried. Absent
     /// from a playlist page, which is why callers only surface it for albums and artists.
     static func parseDescription(_ root: InnerTubeJSON) -> String? {
-        let shelf = collectRenderers(root, "musicDescriptionShelfRenderer").first.o("description").runs()
-        if !shelf.isBlankText { return shelf }
+        // Every shelf is read, not just the first: a release page can carry an empty one beside the
+        // editorial blurb, and the first is not always the one with words in it.
+        for shelf in collectRenderers(root, "musicDescriptionShelfRenderer") {
+            let texts: [String?] = [shelf.o("description").runs(), shelf.s("description"),
+                                    shelf.o("description").s("description")]
+            for text in texts {
+                guard let text, !text.isBlankText else { continue }
+                return text
+            }
+        }
+        // The header carries the same node under `description`, and some responses put the text
+        // straight on it (`{"description": {"runs": …}}` or a plain string) instead.
         for name in headerRenderers + ["musicImmersiveHeaderRenderer"] {
-            let onHeader = collectRenderers(root, name).first.o("description").runs()
-            if !onHeader.isBlankText { return onHeader }
+            guard let header = collectRenderers(root, name).first else { continue }
+            let description = header.o("description")
+            let texts: [String?] = [description.runs(), description.o("description").runs(),
+                                    description.s("description"), description.o("description").s("description")]
+            for text in texts {
+                guard let text, !text.isBlankText else { continue }
+                return text
+            }
         }
         return nil
     }
