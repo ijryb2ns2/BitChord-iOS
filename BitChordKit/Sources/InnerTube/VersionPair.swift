@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 
 /// One stretch both cuts of a recording share, in the units YouTube states it: milliseconds from
