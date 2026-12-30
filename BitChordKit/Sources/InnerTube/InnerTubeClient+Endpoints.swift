@@ -64,12 +64,26 @@ extension InnerTubeClient {
     /// The watch queue YouTube Music would play after `videoId` — the "RDAMVM" radio mix. Keeps
     /// AutoPlay going past the last track, and carries the track's own menu (rating, library tokens)
     /// and its Lyrics tab.
+    /// The watch queue that seeds the radio, as the auto-generated mix id asks it.
     public func next(videoId: String) async throws -> InnerTubeJSON {
         await networkBlock.setRecoveryVideoId(videoId)
         return try await postMusic("next", body: InnerTubeJSONObject([
             "videoId": .string(videoId),
             "playlistId": .string("RDAMVM\(videoId)"),
             "isAudioOnly": true,
+        ]))
+    }
+
+    /// The same queue as the desktop's `fetchWatchNext` asks it: the id alone, nothing scoping it.
+    ///
+    /// This is the answer that carries the Song↔Video pairing (`playlistPanelVideoWrapperRenderer`
+    /// and its `segmentMap`). The radio-scoped call above answered with the audio row alone on many
+    /// tracks, so the pairing was simply absent — which is why "convert to video" worked on some
+    /// tracks and did nothing on others.
+    func nextWatchQueue(videoId: String) async throws -> InnerTubeJSON {
+        await networkBlock.setRecoveryVideoId(videoId)
+        return try await postMusic("next", body: InnerTubeJSONObject([
+            "videoId": .string(videoId),
         ]))
     }
 

@@ -285,13 +285,13 @@ public actor StreamResolver {
         // 480p would have played.
         var heights = [maxHeight]
         for rung in [1080, 720, 480, 360, 240, 144] where rung < maxHeight { heights.append(rung) }
-        // Anything asked for in the last twenty minutes is still live: Google's URLs outlast a
-        // track. Remembered per rung, since 144p and 720p are different URLs.
-        for height in heights {
-            if let hit = videoRecent["\(videoId)@\(height)"],
-               now().timeIntervalSince(hit.at) < configuration.urlTTL {
-                return hit.stream
-            }
+        // Anything asked for at this height in the last twenty minutes is still live: Google's
+        // URLs outlast a track. Only the height actually asked for counts — answering a 720p ask
+        // with the remembered 144p (the first frame's rung) was what pinned a picture to the
+        // lowest rung for the whole track.
+        if let hit = videoRecent["\(videoId)@\(maxHeight)"],
+           now().timeIntervalSince(hit.at) < configuration.urlTTL {
+            return hit.stream
         }
         var lastError: Error = StreamResolutionError.noPlayableStream(detail: "no client offered a video ladder")
         for height in heights {

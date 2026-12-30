@@ -285,10 +285,18 @@ public final class YTMusicRepository: Sendable {
     public func versionInfo(for song: Song) async -> VersionPairInfo? {
         guard !song.videoId.isEmpty else { return nil }
         if let held = pairMemory.value(for: song.videoId), held.other != nil { return held }
-        guard let root = try? await client.next(videoId: song.videoId),
-              let info = InnerTubeParser.parseVersionPair(root, videoId: song.videoId) else {
-            return pairMemory.value(for: song.videoId)
+        var info: VersionPairInfo?
+        if let root = try? await client.nextWatchQueue(videoId: song.videoId) {
+            info = InnerTubeParser.parseVersionPair(root, videoId: song.videoId)
         }
+        // Some sessions answer the radio-scoped queue with the pairing instead; ask it before the
+        // answer is called a miss.
+        if info?.other == nil, let root = try? await client.next(videoId: song.videoId),
+           let second = InnerTubeParser.parseVersionPair(root, videoId: song.videoId),
+           second.other != nil {
+            info = second
+        }
+        guard let info else { return pairMemory.value(for: song.videoId) }
         if info.other != nil { pairMemory.hold(info, for: song.videoId, askedAbout: song) }
         return info
     }
