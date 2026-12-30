@@ -319,6 +319,10 @@ final class PlayerController {
         let songs = songs.playable
         guard !songs.isEmpty else { return .ignored }
         let index = index - skipped
+        // A video the listener picked on purpose stays the video: the music-only preference only
+        // converts cuts nobody chose (Android's `keepVideoId`), otherwise starting from a video
+        // row flipped to audio a second later and the stage opened on a picture-less song.
+        if songs.indices.contains(index), songs[index].isVideo { keepVideoId = songs[index].videoId }
         let result: QueueEditResult
         if let source {
             result = queue.playFrom(songs, index: index, source: source)
@@ -333,6 +337,7 @@ final class PlayerController {
     /// queue follows, and AutoPlay carries on from it.
     @discardableResult
     func playSong(_ song: Song, source: QueueSource) -> QueueEditResult {
+        if song.isVideo { keepVideoId = song.videoId }
         let result = queue.playSong(song, source: source)
         announce(result)
         return result

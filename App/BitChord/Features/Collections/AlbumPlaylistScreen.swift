@@ -15,6 +15,15 @@ import Theming
 /// release's actions sheet). Then the About block (albums), the track list — filtered live by the
 /// search field, reordered by the bar's sort button, album rows numbered by the sleeve — and a
 /// playlist's Suggested songs with their add buttons.
+/// What Apple's blurb lookup depends on: the page's kind, name and artist, and whether YouTube
+/// already answered, so the fetch only runs when it would add something.
+private struct AppleNotesQuery: Hashable {
+    var type: BrowseType
+    var title: String
+    var credit: String
+    var hasOwnNotes: Bool
+}
+
 struct AlbumPlaylistScreen: View {
     let browseId: String
     let seed: BrowseItem?
@@ -33,6 +42,8 @@ struct AlbumPlaylistScreen: View {
     @FocusState private var searchFocused: Bool
     /// The wide header's description is three lines until MORE is pressed, as the desktop clamps it.
     @State private var descriptionExpanded = false
+    /// Apple Music's blurb, fetched when YouTube Music has none for this release.
+    @State private var appleNotes: String?
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -44,6 +55,14 @@ struct AlbumPlaylistScreen: View {
     }
 
     private var type: BrowseType { BrowseType.of(browseId: browseId, fallback: seed?.type ?? .playlist) }
+
+    /// The About text: YouTube Music's own blurb when the release has one, else Apple's. YouTube's
+    /// is what the desktop shows; most releases simply have none, which is why the block was
+    /// usually missing, and Apple's editorial note fills that gap.
+    private func aboutText(_ page: DetailPage) -> String? {
+        if let own = page.description?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty { return own }
+        return appleNotes
+    }
 
     var body: some View {
         let page = page
@@ -72,6 +91,14 @@ struct AlbumPlaylistScreen: View {
         .task(id: CanvasQuery(type: page.type, title: page.title, credit: credit(of: page), enabled: canvasAllowed,
                               spotifyFirst: settings.prioritizeSpotifyCanvas)) {
             await loadCanvas(page: page)
+        }
+        // Only when YouTube's own blurb is missing, and only for a record: Apple's editorial note
+        // exists for releases, and the page can fill the About block in behind the header.
+        .task(id: AppleNotesQuery(type: page.type, title: page.title, credit: credit(of: page),
+                                  hasOwnNotes: !(page.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))) {
+            guard type == .album, page.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+                  !page.title.isEmpty, !credit(of: page).isEmpty else { return }
+            appleNotes = await AppleAlbumNotesLoader.shared.notes(album: page.title, artist: credit(of: page))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.detail")
@@ -113,7 +140,7 @@ struct AlbumPlaylistScreen: View {
                     // Both a record and a playlist carry an editorial note, and Android's
                     // DetailScreen shows either; iOS used to show only the album's, so a
                     // curator's playlist arrived with no explanation of what it is for.
-                    if let description = page.description, !description.isEmpty, !wide {
+                    if let description = aboutText(page), !wide {
                         AboutSection(title: page.type == .album ? L10n.aboutAlbum : "About this playlist",
                                      text: description, palette: palette)
                             .padding(.bottom, 12)
@@ -239,7 +266,7 @@ struct AlbumPlaylistScreen: View {
                             .lineLimit(1)
                             .padding(.top, 2)
                     }
-                    if let description = page.description, !description.isEmpty {
+                    if let description = aboutText(page) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(description)
                                 .font(.system(size: 15))
