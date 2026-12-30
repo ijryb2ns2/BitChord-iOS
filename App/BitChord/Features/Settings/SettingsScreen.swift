@@ -308,6 +308,12 @@ struct SettingsScreen: View {
                               subtitle: L10n.animatedCoverArtSubtitle, isOn: $settings.animatedCanvas)
         case .animatedCoverCellular:
             SettingsSubToggleRow(title: L10n.animatedCoverCellular, isOn: $settings.canvasOverCellular)
+        case .artistVideos:
+            // On an artist's own page a video is a result, not the home feed's clutter, so this is
+            // a plain switch rather than a hidden-by-default one.
+            SettingsToggleRow(symbol: "film", title: "Artist videos",
+                              subtitle: "Show an artist's music videos on their page",
+                              isOn: $settings.artistVideos)
         case .spotifyCanvas:
             Button { openingSpotifyCanvas = true } label: {
                 HStack {
