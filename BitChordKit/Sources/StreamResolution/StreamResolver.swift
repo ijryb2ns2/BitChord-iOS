@@ -274,16 +274,24 @@ public actor StreamResolver {
     /// cache either: its entries are picked under the playback ceiling.
     public func resolveVideo(_ videoId: String, maxHeight: Int) async throws -> ResolvedYouTubeStream {
         guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
-        var skip: Set<String> = []
-        for _ in 0..<max(1, configuration.catalog.count) {
-            switch await extractor.extract(videoId: videoId, selection: .video(maxHeight: maxHeight), skip: skip) {
-            case .networkBlocked(let error): throw error
-            case .found(let found): return found.resolved
-            case .exhausted(_, _, let detail, _):
-                throw StreamResolutionError.noPlayableStream(detail: detail)
+        // Ask for the rung wanted, then keep stepping down: a track whose 720p is only offered in a
+        // container AVPlayer can't demux used to fail outright and leave the stage black, when its
+        // 480p would have played.
+        var heights = [maxHeight]
+        for rung in [1080, 720, 480, 360, 240, 144] where rung < maxHeight { heights.append(rung) }
+        var lastError: Error = StreamResolutionError.noPlayableStream(detail: "no client offered a video ladder")
+        for height in heights {
+            var skip: Set<String> = []
+            for _ in 0..<max(1, configuration.catalog.count) {
+                switch await extractor.extract(videoId: videoId, selection: .video(maxHeight: height), skip: skip) {
+                case .networkBlocked(let error): throw error
+                case .found(let found): return found.resolved
+                case .exhausted(_, _, let detail, _):
+                    lastError = StreamResolutionError.noPlayableStream(detail: detail)
+                }
             }
         }
-        throw StreamResolutionError.noPlayableStream(detail: "no client offered a video ladder")
+        throw lastError
     }
 
     // MARK: - Walk

@@ -49,6 +49,12 @@ final class VideoDeck {
     private(set) var itemFailed = false
     /// The picture's height as the ladder reported it, for the quality badge.
     private(set) var videoHeight: Int?
+    /// What the stage should say while the picture is not up yet ("Loading video…"), or the
+    /// failure once one happened. A stage that is merely black says nothing, which is how a
+    /// stream that never opens read as a broken screen.
+    private(set) var stageNote: String?
+    /// Whether frames can be drawn: an item is loaded and ready, not merely requested.
+    var showsFrames: Bool { isShowing && stageNote == nil }
 
     let player = AVPlayer()
 
@@ -82,6 +88,7 @@ final class VideoDeck {
         failure = nil
         itemFailed = false
         isShowing = true
+        stageNote = "Loading video…"
         do {
             let stream = try await resolver.resolveVideo(song.videoId, maxHeight: maxHeight)
             guard loadedVideoId == song.videoId else { return }
@@ -93,6 +100,7 @@ final class VideoDeck {
             isShowing = false
             loadedVideoId = nil
             failure = error.localizedDescription
+            stageNote = error.localizedDescription
         }
     }
 
@@ -105,6 +113,7 @@ final class VideoDeck {
         loadedVideoId = song.videoId
         failure = nil
         itemFailed = false
+        stageNote = nil
         do {
             let stream = try await resolver.resolveVideo(song.videoId, maxHeight: maxHeight)
             guard loadedVideoId == song.videoId else { return }
@@ -126,19 +135,28 @@ final class VideoDeck {
     /// Re-resolve the same track at another rung and carry on from the same second. Called from the
     /// player's quality menu: the stream URL names one height, so the deck re-asks the resolver.
     func changeQuality(to height: Int, song: Song?, following controller: PlayerController) async {
-        guard height != maxHeight else { return }
+        guard height != maxHeight, let song, let resolver else { return }
         let at = player.currentTime().seconds
-        maxHeight = height
-        loadedVideoId = nil
-        teardown()
-        guard let song else { return }
-        await track(song, following: controller)
-        if at.isFinite, at > 0 {
-            // The completion form, so this stays the synchronous seek rather than the async
-            // overload the surrounding `async` makes Swift pick.
-            player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
-                        toleranceBefore: .zero, toleranceAfter: .zero,
-                        completionHandler: { _ in })
+        // The old item keeps playing while the new rung is fetched: tearing the deck down first
+        // blanked the stage for as long as the resolve took, which is what made a quality change
+        // look like a black screen.
+        do {
+            let stream = try await resolver.resolveVideo(song.videoId, maxHeight: height)
+            guard loadedVideoId == song.videoId else { return }
+            maxHeight = height
+            videoHeight = stream.videoHeight
+            stageNote = "Loading video…"
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: stream)))
+            player.isMuted = true
+            if at.isFinite, at > 0 {
+                player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
+                            toleranceBefore: .zero, toleranceAfter: .zero,
+                            completionHandler: { _ in })
+            }
+            isShowing = true
+            startFollowing(controller)
+        } catch {
+            stageNote = "This rung didn't load: \(error.localizedDescription)"
         }
     }
 
@@ -160,6 +178,7 @@ final class VideoDeck {
         loadedVideoId = nil
         itemFailed = false
         videoHeight = nil
+        stageNote = nil
     }
 
     // MARK: - Clock
@@ -178,6 +197,7 @@ final class VideoDeck {
 
     /// One quarter-second's worth of correction.
     private func align(to controller: PlayerController) {
+        updateStageNote()
         guard player.currentItem != nil else { return }
         if controller.isPlaying {
             if player.rate == 0 { player.play() }
@@ -194,6 +214,26 @@ final class VideoDeck {
             player.rate = drift > 0 ? 1 - Self.nudgeRate : 1 + Self.nudgeRate
         } else if player.rate != 1, controller.isPlaying {
             player.rate = 1
+        }
+    }
+
+    /// The item's own state, as one line for the stage: silence while it is up, a plain
+    /// "Loading" before it, and the error it died of instead of an endless black rectangle.
+    private func updateStageNote() {
+        guard failure == nil else {
+            if stageNote != failure { stageNote = failure }
+            return
+        }
+        guard isShowing, let item = player.currentItem else { return }
+        switch item.status {
+        case .readyToPlay:
+            if stageNote != nil { stageNote = nil }
+        case .failed:
+            itemFailed = true
+            let why = item.error?.localizedDescription ?? "This video didn't load"
+            if stageNote != why { stageNote = why }
+        default:
+            if stageNote == nil { stageNote = "Loading video…" }
         }
     }
 

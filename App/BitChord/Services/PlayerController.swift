@@ -742,7 +742,11 @@ final class PlayerController {
         if !fromTheTop, let versionTimeMap, let map = await versionTimeMap(song, other) {
             // YouTube states the alignment itself: no measuring, no waiting, and it lands on the
             // same music rather than on a similar waveform.
-            mappedMs = Int64(map.map(Int(engine.position * 1_000)))
+            let raw = Int64(map.map(Int(engine.position * 1_000)))
+            let duration = Int64(other.durationMillis)
+            // A map read off a row that states its times differently could point past the end
+            // (and a seek past the duration is a black stage): hold it inside the other cut.
+            mappedMs = max(0, duration > 1_000 ? min(raw, duration - 1_000) : raw)
         }
         if mappedMs == nil, !fromTheTop, settings.smartVersionAlignment, let versionAligner {
             // No transition may start while the two cuts are being measured: the swap owns the

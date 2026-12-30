@@ -223,5 +223,8 @@ public struct StreamClientProfile: Sendable, Hashable, Identifiable {
     )
 
     /// The default walk: direct-URL clients first, then the cipher tier.
-    public static let defaultCatalog: [StreamClientProfile] = [.visionOS, .webEmbedded, .androidVR, .iosProducer, .webRemix, .tvSimply, .mweb]
+    /// The iOS client leads: it is the one YouTube expects from this device and the one most likely
+    /// to hand back H.264-in-MP4 with a direct URL, which is all AVPlayer can demux. The rest follow
+    /// as the same walk it always was.
+    public static let defaultCatalog: [StreamClientProfile] = [.ios, .visionOS, .webEmbedded, .androidVR, .iosProducer, .webRemix, .tvSimply, .mweb]
 }

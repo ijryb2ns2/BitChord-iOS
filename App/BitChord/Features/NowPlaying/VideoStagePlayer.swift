@@ -83,8 +83,8 @@ struct VideoStagePlayer: View {
         // the backdrop, with the list beside it taking the rest.
         StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
                      rounded: pane == .queue,
-                     fill: pane != .queue && app.videoDeck.isShowing,
-                     waiting: pane != .queue && !app.videoDeck.isShowing)
+                     fill: pane != .queue && app.videoDeck.showsFrames,
+                     waiting: pane != .queue && !app.videoDeck.showsFrames)
             .overlay {
                 // Only the bare picture takes the tap that brings the chrome back: as an overlay
                 // between the picture and its controls, it never sits in front of a button.
@@ -92,6 +92,20 @@ struct VideoStagePlayer: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { immersive = false } }
+                }
+            }
+            .overlay {
+                // Why there is no picture, on the stage itself: a stream that is still opening, or
+                // the error it ended with, instead of a black rectangle that says nothing.
+                if pane != .queue, let note = app.videoDeck.stageNote {
+                    Text(note)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.black.opacity(0.5)))
+                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .top) {

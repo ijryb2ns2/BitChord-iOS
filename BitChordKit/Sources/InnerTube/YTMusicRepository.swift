@@ -372,7 +372,10 @@ public final class YTMusicRepository: Sendable {
     /// visualisers, audio rips, fan edits. Titles say so, which is what this reads.
     static func isNotMusicVideoUpload(_ title: String) -> Bool {
         let text = title.lowercased()
-        let words = ["lyric", "visualiser", "visualizer", "audio", "fan made", "fanmade", "reaction"]
+        // A live cut, a remix and a cover are different recordings, not the music video the label
+        // published: a queue or a search that offers one is offering the wrong picture.
+        let words = ["lyric", "visualiser", "visualizer", "audio", "fan made", "fanmade", "reaction",
+                     "live", "remix", "cover", "sped up", "concert", "performance"]
         return words.contains { text.contains($0) }
     }
 
@@ -397,7 +400,8 @@ public final class YTMusicRepository: Sendable {
         // label's own upload, and no guessing. The search below is only for songs YouTube pairs
         // with nothing. Asked before the remembered answer: a stale search guess must not keep
         // "convert to video" landing on the wrong picture.
-        if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo {
+        if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo,
+           !Self.isNotMusicVideoUpload(other.title) {
             if let cached = await caches.videoVersion(song.videoId), let guessed = cached.song,
                guessed.videoId != other.videoId {
                 DebugLog.d(Self.log, "video switch: pair '\(other.videoId)' replaces an earlier guess '\(guessed.videoId)'")
