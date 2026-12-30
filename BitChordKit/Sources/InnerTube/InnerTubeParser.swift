@@ -361,8 +361,7 @@ public enum InnerTubeParser {
             description: parseDescription(response),
             subscriberCountText: subscriberCount(header),
             monthlyListenerCount: monthlyListeners(header),
-            subscription: subscription(header),
-            wordmarkUrl: artistWordmark(header)
+            subscription: subscription(header)
         )
     }
 
@@ -431,18 +430,6 @@ public enum InnerTubeParser {
         }
         let title = renderer.o("title").runs()
         return title.isBlankText ? nil : title
-    }
-
-    /// The artist's wordmark: the hand-lettered name YouTube draws over the photo. It is a
-    /// separate image from the header picture, transparent, and only the visual header carries it
-    /// on a field of its own.
-    private static func artistWordmark(_ header: InnerTubeJSON?) -> String? {
-        guard let header else { return nil }
-        let visual = header.o("musicVisualHeaderRenderer")
-        let immersive = header.o("musicImmersiveHeaderRenderer")
-        let renderer = (visual.o("foregroundThumbnail") ?? immersive.o("foregroundThumbnail"))
-            .o("musicThumbnailRenderer")
-        return renderer.o("thumbnail").a("thumbnails").bestThumbnail()
     }
 
     /// The artist's own picture, off whichever header shape came back — the immersive header serves
@@ -653,8 +640,9 @@ public enum InnerTubeParser {
             // The row type word is the clean signal when present ("All" tab); otherwise a
             // music-video upload gives itself away with widescreen art where a catalogue track has
             // square album cover art.
-            isVideo: (rowType == "video" || thumbnails.isNotSquare())
-                && looksLikeMusicVideo(title: title, subtitle: parts.filter { !$0.isBlankText }.joined(separator: " ")),
+            isVideo: videoFlag(stated: statedMusicVideoType(in: renderer), rowType: rowType,
+                               wide: thumbnails.isNotSquare(), title: title,
+                               subtitle: parts.filter { !$0.isBlankText }.joined(separator: " ")),
             // Only playlist rows carry one; on an album or a search hit this is simply absent, which
             // is what makes "remove from playlist" offer itself exactly where it means something.
             setVideoId: renderer.o("playlistItemData").s("playlistSetVideoId"),
@@ -694,8 +682,8 @@ public enum InnerTubeParser {
             artistId: credits.artistId,
             albumId: credits.albumId,
             albumName: credits.albumName,
-            isVideo: (rowType == "video" || thumbnails.isNotSquare())
-                && looksLikeMusicVideo(title: title, subtitle: subtitle),
+            isVideo: videoFlag(stated: statedMusicVideoType(in: renderer), rowType: rowType,
+                               wide: thumbnails.isNotSquare(), title: title, subtitle: subtitle),
             isExplicit: hasExplicitBadge(renderer["subtitleBadges"])
         )
     }
@@ -1150,6 +1138,50 @@ public enum InnerTubeParser {
         return !notMusicVideoWords.contains { text.contains($0) }
     }
 
+    /// YouTube's own word on what a row is: every watch endpoint carries a `musicVideoType`,
+    /// `ATV` for a catalogue track and `OMV`/`UGC` for a video upload. PC reads it the same way
+    /// (`app/src/data/music/videoType.ts`), from every endpoint on the row rather than one, because
+    /// the mark sits on the navigation endpoint of a card, the play button of a row, and the tap
+    /// target of a promoted result.
+    static func statedMusicVideoType(in node: InnerTubeJSON) -> String? {
+        walk(node, 0)
+    }
+
+    private static func walk(_ node: InnerTubeJSON, _ depth: Int) -> String? {
+        guard depth <= 12 else { return nil }
+        switch node {
+        case .object(let object):
+            if let configs = object["watchEndpointMusicSupportedConfigs"]?.o("watchEndpointMusicConfig"),
+               case .string(let type)? = configs["musicVideoType"] {
+                return type
+            }
+            for value in object.values {
+                if let type = walk(value, depth + 1) { return type }
+            }
+        case .array(let list):
+            for value in list {
+                if let type = walk(value, depth + 1) { return type }
+            }
+        default:
+            break
+        }
+        return nil
+    }
+
+    /// Whether a row is a video upload, with YouTube's stated type winning over the row's own
+    /// "Video" word and over the art's shape — a square still of a music video is still a video,
+    /// and a widescreen lyric upload is not one.
+    static func videoFlag(stated: String?, rowType: String?, wide: Bool,
+                          title: String, subtitle: String) -> Bool {
+        switch stated {
+        case "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC": return true
+        case "MUSIC_VIDEO_TYPE_ATV": return false
+        default: break
+        }
+        if rowType == "video" { return true }
+        return wide && looksLikeMusicVideo(title: title, subtitle: subtitle)
+    }
+
     /// The playlists the account can be asked to add a track to.
     ///
     /// `FEmusic_liked_playlists` also carries the "New playlist" tile (no browse id), the Liked Music
@@ -1193,7 +1225,11 @@ public enum InnerTubeParser {
         if resolvedBrowseId == nil, videoId != nil, thumbnails.isNotSquare() {
             // A lyric video or audio upload is not a music video: an artist's Videos shelf asked
             // for its videos should not answer with somebody's lyric upload.
-            guard keepsVideoCards, looksLikeMusicVideo(title: title, subtitle: subtitle.joined(separator: " ")) else {
+            let stated = statedMusicVideoType(in: renderer)
+            let isVideoUpload = stated == "MUSIC_VIDEO_TYPE_OMV" || stated == "MUSIC_VIDEO_TYPE_UGC"
+            let looksLikeVideo = isVideoUpload
+                || (stated == nil && looksLikeMusicVideo(title: title, subtitle: subtitle.joined(separator: " ")))
+            guard keepsVideoCards, looksLikeVideo else {
                 return nil
             }
             return ShelfItem(title: title, subtitle: subtitle, thumbnailUrl: thumbnails.bestThumbnail(),
