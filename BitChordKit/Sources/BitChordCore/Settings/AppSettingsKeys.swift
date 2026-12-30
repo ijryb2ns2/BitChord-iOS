@@ -129,6 +129,10 @@ extension AppSettings {
         case discordButton2Visible = "discord_button_2_visible"
         case discordInfoDismissed = "discord_info_dismissed"
 
+        // Scrobbling (self-hosted Resonance: address and account, the key is a credential)
+        case resonanceServer = "resonance_server"
+        case resonanceUsername = "resonance_username"
+
         // Device-local
         case lastVersionCode = "last_version_code"
         case keepDiagnosticLog = "keep_diagnostic_log"
@@ -157,7 +161,7 @@ extension AppSettings {
                  .webdavUsername, .smbHost, .smbShare, .smbBasePath, .smbUsername, .lastfmUsername,
                  .lastfmEndpoint, .discordUsername, .discordName, .discordAvatar, .discordStatus,
                  .discordActivityType, .discordActivityName, .discordButton1Text,
-                 .discordButton2Text:
+                 .discordButton2Text, .resonanceServer, .resonanceUsername:
                 return .string
             default:
                 return .bool
@@ -176,10 +180,8 @@ extension AppSettings {
         case lastfmApiKey = "lastfm_api_key"
         case lastfmSecret = "lastfm_secret"
         case listenBrainzToken = "listenbrainz_token"
-        /// Self-hosted Resonance: where, who, and the account's own key. The key is a credential in
-        /// the keychain; the other two are ordinary settings.
-        case resonanceServer = "resonance_server"
-        case resonanceUsername = "resonance_username"
+        /// Self-hosted Resonance's API key: a credential, so it lives in the keychain rather than
+        /// in the settings plist, and never travels in a backup.
         case resonanceKey = "resonance_key"
         case spotifySpdcToken = "spotify_spdc_token"
         case discordToken = "discord_token"
