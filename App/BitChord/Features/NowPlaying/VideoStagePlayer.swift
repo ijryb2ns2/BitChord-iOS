@@ -27,6 +27,9 @@ struct VideoStagePlayer: View {
     /// What the picture is given. Every control is laid out inside this, so opening a panel moves
     /// the transport and its buttons left with the picture instead of drawing them over the words.
     private var pictureWidth: CGFloat { max(0, size.width - panelWidth) }
+    /// Lyrics over a playing picture: the video runs edge to edge behind the words, which sit on a
+    /// frosted panel rather than in a column that pushed the picture aside (the PC's own layout).
+    private var lyricsOverVideo: Bool { pane == .lyrics && app.videoDeck.showsFrames }
     private var gutter: CGFloat { compact ? 24 : 40 }
     /// The PC keeps the deck to a column rather than running it from edge to edge: the scrubber
     /// spans a little under half a thousand points, so the title and the two buttons sit over it
@@ -55,12 +58,25 @@ struct VideoStagePlayer: View {
             Color.black.ignoresSafeArea()
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                 .ignoresSafeArea()
-                .opacity(pane == .queue || !app.videoDeck.isShowing ? 1 : 0)
+                .opacity(pane == .queue || !app.videoDeck.showsFrames ? 1 : 0)
+            // The picture itself, full bleed, behind whatever column the lyrics take: cropping it
+            // to the left of the panel is what left the black band at the bottom of the window.
+            if lyricsOverVideo {
+                StagePicture(player: app.videoDeck.player, fill: true)
+                    .ignoresSafeArea()
+            }
             HStack(spacing: 0) {
                 pictureColumn
                     .frame(width: max(0, size.width - panelWidth))
                 panelColumn
                     .frame(width: panelWidth)
+                    .background {
+                        if lyricsOverVideo {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .ignoresSafeArea()
+                        }
+                    }
                     .clipped()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,11 +96,18 @@ struct VideoStagePlayer: View {
 
     private var pictureColumn: some View {
         // The queue state draws the picture as the release card it is: rounded, inset, standing on
-        // the backdrop, with the list beside it taking the rest.
-        StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
-                     rounded: pane == .queue,
-                     fill: pane != .queue && app.videoDeck.showsFrames,
-                     waiting: pane != .queue && !app.videoDeck.showsFrames)
+        // the backdrop, with the list beside it taking the rest. Lyrics over the picture draw
+        // nothing here: that picture is the full-bleed layer underneath.
+        Group {
+            if lyricsOverVideo {
+                Color.clear
+            } else {
+                StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
+                             rounded: pane == .queue,
+                             fill: pane != .queue && app.videoDeck.showsFrames,
+                             waiting: pane != .queue && !app.videoDeck.showsFrames)
+            }
+        }
             .overlay {
                 // Only the bare picture takes the tap that brings the chrome back: as an overlay
                 // between the picture and its controls, it never sits in front of a button.
