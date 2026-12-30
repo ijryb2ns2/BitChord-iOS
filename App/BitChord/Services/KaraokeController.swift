@@ -122,7 +122,7 @@ final class KaraokeController {
                 var local: URL
                 do { local = try await copy() } catch {
                     if error is CancellationError { throw error }
-                    Self.logger.w("Karaoke: retrying the audio copy after \(error.localizedDescription, privacy: .public)")
+                    Self.logger.warning("Karaoke: retrying the audio copy after \(error.localizedDescription, privacy: .public)")
                     local = try await copy()
                 }
                 defer { try? FileManager.default.removeItem(at: local) }
