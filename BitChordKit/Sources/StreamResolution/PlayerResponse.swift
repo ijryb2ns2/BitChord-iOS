@@ -326,11 +326,13 @@ enum StreamSelection: Equatable, Sendable {
     func pick(from formats: [PlayerResponse.Format]) -> PlayerResponse.Format? {
         let usable = formats.filter { accepts($0) && ($0.url != nil || $0.signatureCipher != nil || $0.cipher != nil) }
         if case .video(let maxHeight) = self {
-            // The tallest rung under the cap that is also the cheapest at that height: a 720p
-            // at 1.5 Mbps and a 720p at 3 Mbps are the same picture, one costs twice the bytes.
+            // The tallest rung under the cap, and the richest rendition at that height: YouTube
+            // grades 1080p from about 3 Mbps to 8 Mbps (60 fps included), and taking the cheapest
+            // one is how "FullHD" arrived softer than the desktop's. Bytes are the cost of the
+            // rung the listener asked for, not of a cheaper copy of it.
             let heights = usable.compactMap(\.videoHeight)
             guard let tallest = heights.max() else { return nil }
-            return usable.filter { ($0.videoHeight ?? 0) == min(tallest, maxHeight) }.min(by: { $0.kbps < $1.kbps })
+            return usable.filter { ($0.videoHeight ?? 0) == min(tallest, maxHeight) }.max(by: { $0.kbps < $1.kbps })
         }
         return underCeiling(usable.map { (kbps: $0.kbps, value: $0) }, maxKbps: maxKbps)
     }
