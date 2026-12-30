@@ -126,6 +126,13 @@ public final class AppSettings {
         didSet { write(.skipSilence, skipSilence) }
     }
 
+    /// Whether an artist page draws their music videos. On by default: on that page a video is a
+    /// result rather than clutter, and a shelf only exists when the artist has any. Off hides the
+    /// whole shelf, which is the same switch Android's artist page offers.
+    public var artistVideos: Bool = true {
+        didSet { write(.artistVideos, artistVideos) }
+    }
+
     /// Level every track to the same loudness using YouTube's per-track loudness figure
     /// (``ResolvedStream/loudnessDb``). On by default: a queue drawn from several sources spans
     /// mastering eras fifteen decibels apart. It is still a gain, so the audio pipeline readout
@@ -904,6 +911,7 @@ public final class AppSettings {
         smartFadeEnabled = readBool(.smartFadeEnabled, default: false)
         automixPerformanceMode = readEnum(.automixPerformanceMode, default: .balanced)
         skipSilence = readBool(.skipSilence, default: false)
+        artistVideos = readBool(.artistVideos, default: true)
         loudnessNormalization = readBool(.loudnessNormalization, default: true)
         dolbyAtmos = readBool(.dolbyAtmos, default: true)
         migrateDirectSourceStream()
