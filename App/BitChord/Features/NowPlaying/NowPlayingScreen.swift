@@ -260,7 +260,10 @@ struct NowPlayingScreen: View {
     }
 
     private var canvasAllowed: Bool {
-        CanvasPolicy.isAllowed(animatedCanvas: settings.animatedCanvas, canvasOverCellular: settings.canvasOverCellular, network: app.network.status)
+        // A track with a picture of its own doesn't get a motion sleeve resolved behind it: that
+        // is the animated album art the video used to turn into while its stream was on its way.
+        if let song = player.currentSong, song.isVideo || song.isVideoOrigin { return false }
+        return CanvasPolicy.isAllowed(animatedCanvas: settings.animatedCanvas, canvasOverCellular: settings.canvasOverCellular, network: app.network.status)
     }
 
     /// The track, whether its synced lyrics are in, and the setting: what the best part is worked out from.
@@ -341,7 +344,8 @@ private struct PortraitPlayer: View {
                 let heroVideo: AVPlayer? = heroVideoForCurrentTrack()
                 PlayerHeroBanner(
                     image: artworkImage,
-                    canvas: main ? model.canvas.canvas : nil,
+                    // A video is not an animated sleeve: the banner draws the picture alone.
+                    canvas: main && !(song.isVideo || song.isVideoOrigin) ? model.canvas.canvas : nil,
                     isPlaying: player.isPlaying,
                     pausedForTransition: moving,
                     onCanvasRendered: { model.canvas.rendered = $0 },
@@ -599,7 +603,8 @@ private struct PortraitPlayer: View {
                     if !(main && hero) {
                         PlayerSleeve(
                             image: image,
-                            canvas: main ? model.canvas.canvas : nil,
+                            // A video is not an animated sleeve: the banner draws the picture alone.
+                    canvas: main && !(song.isVideo || song.isVideoOrigin) ? model.canvas.canvas : nil,
                             isPlaying: player.isPlaying,
                             pausedForTransition: router.nowPlaying.isMoving,
                             onCanvasRendered: { model.canvas.rendered = $0 },
@@ -812,9 +817,12 @@ private struct PortraitPlayer: View {
     }
 
     private func heroVideoForCurrentTrack() -> AVPlayer? {
-        guard let song = player.currentSong, song.isVideo || song.isVideoOrigin, app.videoDeck.isShowing else {
-            return nil
-        }
+        // A video track takes the banner as soon as it is asked for, not only once the deck says
+        // it is showing: waiting for that flag let the motion artwork play instead for the seconds
+        // the stream took, which read as "the video became the animated album art". A deck that
+        // failed hands the still back rather than an empty player.
+        guard let song = player.currentSong, song.isVideo || song.isVideoOrigin else { return nil }
+        if app.videoDeck.failure != nil, !app.videoDeck.showsFrames { return nil }
         return app.videoDeck.player
     }
 
