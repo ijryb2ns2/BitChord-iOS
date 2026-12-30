@@ -31,6 +31,8 @@ struct AlbumPlaylistScreen: View {
     /// The album's looping clip over the sleeve, when its label published one.
     @State private var canvas: CanvasArtwork?
     @FocusState private var searchFocused: Bool
+    /// The wide header's description is three lines until MORE is pressed, as the desktop clamps it.
+    @State private var descriptionExpanded = false
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -161,8 +163,8 @@ struct AlbumPlaylistScreen: View {
         let credit = lines.credit.isEmpty ? (songs.first?.artist ?? "") : lines.credit
         let artist = songs.first
         if wide {
-            return AnyView(desktopHeader(page: page, palette: palette, artHeight: artHeight, songs: songs, credit: credit,
-                                         meta: lines.meta, artist: artist))
+            return AnyView(desktopHeader(page: page, palette: palette, artHeight: artHeight, songs: songs,
+                                         playtime: playtime))
         }
         return AnyView(ZStack(alignment: .bottom) {
             DetailArtworkHeaderBackground(artwork: sleeveArtwork(page, songs: songs, wide: false),
@@ -205,57 +207,135 @@ struct AlbumPlaylistScreen: View {
     /// The desktop's release header: the sleeve as a card, the title and its facts in a column
     /// beside it, and the actions under the words rather than across the bottom of a picture.
     private func desktopHeader(page: DetailPage, palette: ArtworkPalette, artHeight: CGFloat, songs: [Song],
-                               credit: String, meta: String, artist: Song?) -> some View {
-        // No full-bleed copy of the sleeve behind the card. The desktop painted the release's
-        // picture across the top of the page *and* drew it again as the 300pt card, so an album
-        // whose art carries the composition read as the same image twice, one blurred, one sharp.
-        // The card is the picture here; the page's wash is already behind everything.
+                               playtime: String?) -> some View {
+        // The card is the picture here; the page's wash is already behind everything. Below the
+        // title the desktop prints the artist alone, the release's metadata in sentence case, a
+        // three-line description with MORE, and Shuffle · Play · save on the left with filter,
+        // search and More pushed to the right edge.
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 34) {
-                    ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: false),
-                                  collage: page.type == .playlist ? collageUrls(songs) : [])
-                        .frame(width: 300, height: 300)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(page.title)
-                            .font(.system(size: 40, weight: .bold))
-                            .foregroundStyle(palette.onBackgroundColor)
-                            .lineLimit(2)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("detail.title")
-                        if !credit.isEmpty {
-                            creditLine(credit, artist: artist, palette: palette)
-                        }
-                        if !meta.isEmpty {
-                            Text(meta)
-                                .font(CollectionsType.labelSmall)
-                                .tracking(0.7)
-                                .foregroundStyle(palette.onBackgroundVariantColor)
-                                .lineLimit(1)
-                        }
-                        if let description = page.description, !description.isEmpty {
-                            Text(description)
-                                .font(.system(size: 17))
-                                .foregroundStyle(palette.onBackgroundVariantColor)
-                                .lineLimit(4)
-                                .padding(.top, 6)
-                        }
-                        if !songs.isEmpty {
-                            actionRow(page: page, songs: songs)
-                                .padding(.top, 18)
-                        }
+                ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: false),
+                              collage: page.type == .playlist ? collageUrls(songs) : [],
+                              canvas: canvas)
+                    .frame(width: 260, height: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 20, y: 12)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(page.title)
+                        .font(.system(size: 38, weight: .bold))
+                        .foregroundStyle(palette.onBackgroundColor)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("detail.title")
+                    Text(creditLineText(page: page, songs: songs))
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(palette.onBackgroundColor.opacity(0.9))
+                        .lineLimit(1)
+                    let meta = desktopMeta(page: page, songs: songs, playtime: playtime)
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.onBackgroundVariantColor)
+                            .lineLimit(1)
+                            .padding(.top, 2)
                     }
+                    if let description = page.description, !description.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(description)
+                                .font(.system(size: 15))
+                                .foregroundStyle(palette.onBackgroundVariantColor)
+                                .lineLimit(descriptionExpanded ? nil : 3)
+                                .frame(maxWidth: 440, alignment: .leading)
+                            if !descriptionExpanded && description.count > 180 {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) { descriptionExpanded = true }
+                                } label: {
+                                    Text("MORE")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(palette.onBackgroundColor)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("detail.descriptionMore")
+                            }
+                        }
+                        .padding(.top, 10)
+                    }
+                    if !songs.isEmpty {
+                        desktopActions(page: page, songs: songs, size: 36)
+                            .padding(.top, 18)
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 40)
             .padding(.top, 18)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
             // The bar takes the title once the whole header has gone under it, not when
-            // the title itself touches the bar: with the title at the top of the page the
-            // two overlapped and the bar kept its own copy over the content.
+            // the title itself touches the bar.
             Color.clear.frame(height: 1)
                 .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
+        }
+    }
+
+    /// The artist alone under the title, as the desktop prints it; the tracks know who it is when
+    /// the browse subtitle named only the release.
+    private func creditLineText(page: DetailPage, songs: [Song]) -> String {
+        if let artist = songs.lazy.compactMap({ $0.artist.isEmpty ? nil : $0.artist }).first { return artist }
+        let lines = DetailText.headerLines(subtitle: page.subtitle, type: page.type, trackCount: songs.count)
+        return lines.credit
+    }
+
+    /// "Album • 2024 • 17 songs • 49 minutes": the desktop's metadata line, in sentence case and
+    /// with bullets, where the phone header prints it upper-cased with middots.
+    private func desktopMeta(page: DetailPage, songs: [Song], playtime: String?) -> String {
+        let parts = page.subtitle
+            .components(separatedBy: CharacterSet(charactersIn: "•·,"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let yearText = parts.first { $0.count == 4 && $0.allSatisfy(\.isNumber) }
+            ?? parts.first { $0.hasSuffix("年") }
+        let year = yearText.map { $0.hasSuffix("年") ? String($0.dropLast()) : $0 }
+        let kind = DetailText.label(of: page.type)
+        return [kind, year, songs.isEmpty ? nil : L10n.trackCountPlural(songs.count), playtime]
+            .compactMap { $0 }
+            .joined(separator: " • ")
+    }
+
+    /// Shuffle, Play and save on the left; filter, search and More against the right edge, as
+    /// `DetailHeader` lays its actions out.
+    private func desktopActions(page: DetailPage, songs: [Song], size: CGFloat) -> some View {
+        let library = store.service.isSignedIn ? page.library : nil
+        return HStack(spacing: 10) {
+            CircleIconButton(symbol: AppSymbol.shuffle, label: L10n.shuffle, size: size, haptic: .resume,
+                             identifier: "detail.shuffle") {
+                player.shufflePlay(songs.playable, source: source(page))
+            }
+            PlayPill(iconOnly: false, size: size) {
+                player.play(songs.playable, startAt: 0, source: source(page))
+            }
+            if let library {
+                CircleIconButton(symbol: library.saved ? AppSymbol.check : AppSymbol.plus,
+                                 label: library.saved ? L10n.removeFromLibrary : L10n.addToLibrary,
+                                 size: size, haptic: library.saved ? .toggleOff : .toggleOn,
+                                 identifier: "detail.library") {
+                    Task { await store.toggleLibrary(browseId) }
+                }
+            }
+            Spacer(minLength: 12)
+            SongSortButton(browseId: browseId)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+                .accessibilityIdentifier("detail.filter")
+            CircleIconButton(symbol: searching ? AppSymbol.close : AppSymbol.search,
+                             label: searching ? L10n.closeSearch : L10n.searchThisList, size: size,
+                             identifier: "detail.search") {
+                if searching { closeSearch() } else { searching = true }
+            }
+            CircleIconButton(symbol: AppSymbol.more, label: L10n.more, size: size, identifier: "detail.more") {
+                openPageMenu(page: page, songs: songs)
+            }
         }
     }
 
@@ -345,7 +425,25 @@ struct AlbumPlaylistScreen: View {
             if queue.isEmpty && !all.isEmpty {
                 MessageState(message: L10n.nothingMatches(query), textColor: palette.onBackgroundVariantColor)
             }
-            if wide {
+            if wide && numbered {
+                // The desktop's album list is not the playlist table: one two-line row per track
+                // (title, artist beneath), no header, the sleeve standing for the whole list.
+                ForEach(queue.indices, id: \.self) { position in
+                    let song = queue[position]
+                    DesktopAlbumRow(
+                        song: song.withFallbackArtwork(page.thumbnailUrl),
+                        number: numbers[song.videoId],
+                        palette: palette,
+                        downloadedTint: downloadedTint,
+                        activeTint: palette.accentColor
+                    ) {
+                        player.play(queue, startAt: position, source: source(page))
+                    } onMore: {
+                        openSongMenu(song, page: page)
+                    }
+                    if position < queue.count - 1 { RowDivider(color: palette.dividerColor) }
+                }
+            } else if wide {
                 // The desktop's track table (AlbumPage.tsx / PlaylistPage.tsx): Song, Artist,
                 // Album and Time in columns, headed, rather than one phone row per line.
                 DesktopTrackHeader(palette: palette, showsCover: !numbered)
@@ -416,8 +514,11 @@ struct AlbumPlaylistScreen: View {
 
     /// The credit line as the header shows it: the card's, or failing that the tracks' own artist.
     private func credit(of page: DetailPage) -> String {
+        // Apple and Spotify look the release up by its artist, so the track's own credit is tried
+        // first: the browse subtitle can pack the kind and the year in beside the name.
+        if let artist = page.songs.value?.first(where: { !$0.artist.isEmpty })?.artist { return artist }
         let lines = DetailText.headerLines(subtitle: page.subtitle, type: page.type, trackCount: page.songs.value?.count ?? 0)
-        return lines.credit.isEmpty ? (page.songs.value?.first?.artist ?? "") : lines.credit
+        return lines.credit
     }
 
     /// Animated cover art on the header, as the player has (DetailScreen.kt): albums only — a
@@ -549,6 +650,63 @@ private struct DesktopTrackHeader: View {
 
 /// One line of the desktop track table: the sleeve (or the track's number on an album), the title,
 /// the artist, the album and the running time, in the columns the heading names.
+/// An album's row on the wide page: the number, the song with its artist underneath, the length
+/// and the menu — `TrackList`'s album variant, which has no artist or album columns.
+private struct DesktopAlbumRow: View {
+    let song: Song
+    let number: Int?
+    let palette: ArtworkPalette
+    let downloadedTint: Color?
+    let activeTint: Color
+    let onTap: () -> Void
+    let onMore: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(number.map(String.init) ?? "")
+                .font(CollectionsType.bodySmall.monospacedDigit())
+                .foregroundStyle(palette.onBackgroundVariantColor)
+                .frame(width: 28, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 1) {
+                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+                Text(song.artist)
+                    .font(CollectionsType.bodySmall)
+                    .foregroundStyle(palette.onBackgroundVariantColor)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            DownloadedBadge(videoId: song.videoId, tint: downloadedTint ?? palette.accentColor)
+            Text(song.durationText ?? "")
+                .font(CollectionsType.bodySmall.monospacedDigit())
+                .foregroundStyle(palette.onBackgroundVariantColor)
+                .frame(width: 56, alignment: .trailing)
+            Button {
+                Haptics.shared.play(.tap)
+                onMore()
+            } label: {
+                Image(systemName: AppSymbol.more)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.onBackgroundVariantColor)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0.45)
+            .accessibilityLabel(L10n.more)
+        }
+        .padding(.horizontal, 40)
+        .frame(height: 52)
+        .background(hovering ? palette.onBackgroundColor.opacity(0.05) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture { Haptics.shared.play(.tap); onTap() }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(DetailText.songRowLabel(song))
+    }
+}
+
 private struct DesktopTrackRow: View {
     static let artistWidth: CGFloat = 180
     static let albumWidth: CGFloat = 220
@@ -642,6 +800,15 @@ struct ReleaseSleeve: View {
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
+                .overlay {
+                    // The release's looping clip sits over the still, as on the desktop's album
+                    // header: the cover is what shows until the first frame, and after it.
+                    if let canvas {
+                        PlayerCanvasView(canvas: canvas, isPlaying: true)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("detail.canvas")
+                    }
+                }
             } else {
                 Color.white.opacity(0.08)
             }
