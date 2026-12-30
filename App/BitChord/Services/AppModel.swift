@@ -90,6 +90,7 @@ final class AppModel {
     /// here because it outlives every screen that draws it — the mini player, the full screen and
     /// the landscape layout all read the same one.
     @ObservationIgnored let videoDeck = VideoDeck()
+    @ObservationIgnored let karaoke = KaraokeController()
     /// YouTube's own streams (the StreamResolution walk) as a StreamResolving.
     @ObservationIgnored let youTubeStreams: YouTubeStreamResolving
     /// The app's StreamResolving: add-ons, JioSaavn, modules and YouTube raced (Sources).
@@ -319,6 +320,7 @@ final class AppModel {
         sources.segmented = SegmentedSources(session: BitChordHTTP.session) { SourceManifestFiles.standard.playlistText(for: $0) }
         sources.isUnmetered = { [network] in network.status.isOnline && network.status.isMetered != true }
         player = PlayerController(engine: engine, queue: queue, settings: settings, sources: sources, likeState: likeState, processors: processors)
+        karaoke.attach(player: player, resolver: streamResolver)
         sources.isPlaying = { [weak player = self.player] videoId in player?.currentSong?.videoId == videoId }
         sources.isQueued = { [weak player = self.player] videoId in player?.queue.state.songs.contains { $0.videoId == videoId } ?? false }
         // A couple of seconds of sound: the track playing has its start before anything ahead is looked up.
