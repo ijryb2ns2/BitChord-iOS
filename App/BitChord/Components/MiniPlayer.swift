@@ -156,6 +156,9 @@ struct MiniPlayer: View {
                 // Under the open player the bar's tile is covered, so its 144p deck stands down and
                 // the screen's own brings the picture up; uncovering it starts the bar's again.
                 await app.miniVideoDeck.track(router.nowPlaying.coversMiniArt ? nil : song, following: player)
+                // A taller rung resolves far slower than the bar's 144p one: fetch it here so the
+                // player opens on a picture instead of a black stage.
+                await app.videoDeck.prepare(song.isVideo ? song : nil, following: player)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .background(

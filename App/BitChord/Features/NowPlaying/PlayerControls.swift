@@ -120,6 +120,9 @@ struct PlayerScrubberView: View {
     let scrub: PlayerScrub
     var loading = false
     var badge: PlaybackQualityBadge?
+    /// A slimmer bar for the wide video stage, whose chrome sits over the picture: the desktop
+    /// deck draws a hairline there rather than the phone's finger-sized capsule.
+    var thin = false
 
     @Environment(PlayerController.self) private var player
     @State private var showingMixView = false
@@ -161,7 +164,9 @@ struct PlayerScrubberView: View {
                 },
                 onCancel: { scrub.cancel() },
                 loading: loading,
-                transitionWindow: window
+                transitionWindow: window,
+                idleHeight: thin ? 4 : 7,
+                activeHeight: thin ? 9 : 12
             )
             ZStack {
                 HStack {

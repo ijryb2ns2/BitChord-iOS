@@ -55,6 +55,9 @@ final class VideoDeck {
     private var resolver: StreamResolver?
     private var loadedVideoId: String?
     private var syncTask: Task<Void, Never>?
+    /// Whether the quarter-second loop is running. A deck warmed from the mini bar has its item
+    /// already, so opening the player only has to start the loop.
+    private var isFollowing = false
 
     func attach(_ resolver: StreamResolver) {
         self.resolver = resolver
@@ -67,7 +70,10 @@ final class VideoDeck {
             teardown()
             return
         }
-        guard song.videoId != loadedVideoId else { return }
+        if song.videoId == loadedVideoId {
+            if !isFollowing { startFollowing(controller) }
+            return
+        }
         guard let resolver else {
             failure = "No stream resolver attached"
             return
@@ -87,6 +93,33 @@ final class VideoDeck {
             isShowing = false
             loadedVideoId = nil
             failure = error.localizedDescription
+        }
+    }
+
+    /// Fetch the picture while the player is still the mini bar's. The bar's own deck asks for
+    /// 144p and lands in a second; this one asks for 720p, and doing that only once the player is
+    /// opened is what made the stage sit black for so long. The loop is not started here — the
+    /// picture waits at the audio's second until the player owns it.
+    func prepare(_ song: Song?, following controller: PlayerController) async {
+        guard let song, song.isVideo, song.videoId != loadedVideoId, let resolver else { return }
+        loadedVideoId = song.videoId
+        failure = nil
+        itemFailed = false
+        do {
+            let stream = try await resolver.resolveVideo(song.videoId, maxHeight: maxHeight)
+            guard loadedVideoId == song.videoId else { return }
+            videoHeight = stream.videoHeight
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: stream)))
+            player.isMuted = true
+            isShowing = true
+            let at = controller.position
+            if at.isFinite, at > 0 {
+                player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
+                            toleranceBefore: .zero, toleranceAfter: .zero,
+                            completionHandler: { _ in })
+            }
+        } catch {
+            loadedVideoId = nil
         }
     }
 
@@ -120,6 +153,7 @@ final class VideoDeck {
     func teardown() {
         syncTask?.cancel()
         syncTask = nil
+        isFollowing = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         isShowing = false
@@ -132,6 +166,7 @@ final class VideoDeck {
 
     private func startFollowing(_ controller: PlayerController) {
         syncTask?.cancel()
+        isFollowing = true
         syncTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.tick)

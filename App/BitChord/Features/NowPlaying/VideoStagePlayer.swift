@@ -27,7 +27,7 @@ struct VideoStagePlayer: View {
     /// the transport and its buttons left with the picture instead of drawing them over the words.
     private var pictureWidth: CGFloat { max(0, size.width - panelWidth) }
     private var gutter: CGFloat { compact ? 24 : 40 }
-    private var controlsWidth: CGFloat { max(0, min(1080, pictureWidth - gutter * 2)) }
+    private var controlsWidth: CGFloat { max(0, pictureWidth - gutter * 2) }
     private var compact: Bool { size.height < NowPlayingLayout.landscapeCompactHeight }
 
     /// The column the panel takes. The PC gives the lyrics roughly a fifth of the window and the
@@ -43,8 +43,10 @@ struct VideoStagePlayer: View {
 
     var body: some View {
         ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                 .ignoresSafeArea()
+                .opacity(pane == .queue ? 1 : 0)
             HStack(spacing: 0) {
                 pictureColumn
                     .frame(width: max(0, size.width - panelWidth))
@@ -89,16 +91,20 @@ struct VideoStagePlayer: View {
                                 withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() }
                             } label: {
                                 Image(systemName: AppSymbol.lyrics)
-                                    .font(.system(size: 17, weight: .semibold))
+                                    .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(model.panes.lyricsOpen ? Color.accentColor : .white)
+                                    .frame(width: 40, height: 40)
+                                    .background(Circle().fill(Color.white.opacity(0.14)))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(model.panes.lyricsOpen ? L10n.closeLyrics : L10n.openLyrics)
                             Spacer(minLength: 0)
                             Button { model.sheet = .output } label: {
                                 Image(systemName: "speaker.wave.2.fill")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(.white)
+                                    .frame(width: 40, height: 40)
+                                    .background(Circle().fill(Color.white.opacity(0.14)))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(L10n.upNext)
@@ -106,14 +112,16 @@ struct VideoStagePlayer: View {
                                 withAnimation(NowPlayingMotion.collapse) { model.panes.toggleQueue() }
                             } label: {
                                 Image(systemName: AppSymbol.queue)
-                                    .font(.system(size: 17, weight: .semibold))
+                                    .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(model.panes.queueOpen ? Color.accentColor : .white)
+                                    .frame(width: 40, height: 40)
+                                    .background(Circle().fill(Color.white.opacity(0.14)))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(L10n.upNext)
                             .accessibilityIdentifier("nowPlaying.queue")
                         }
-                        .padding(.horizontal, compact ? 22 : 34)
+                        .padding(.horizontal, gutter)
                         .padding(.bottom, compact ? 8 : 14)
                     }
                 }
@@ -227,7 +235,8 @@ struct VideoStagePlayer: View {
                 .accessibilityLabel(L10n.more)
             }
             PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion,
-                               badge: PlayerQuality.badge(player: player, app: app))
+                               badge: PlayerQuality.badge(player: player, app: app),
+                               thin: true)
             HStack(spacing: compact ? 30 : 44) {
                 Button { player.toggleShuffle() } label: {
                     Image(systemName: "shuffle")
