@@ -1,3 +1,4 @@
+import AVFoundation
 import BitChordCore
 import Canvas
 import MediaPlayer
@@ -198,6 +199,9 @@ struct PlayerHeroBanner: View {
     var pausedForTransition = false
     var onCanvasRendered: (Bool) -> Void = { _ in }
     var onCanvasFrame: ((ArtworkPixels) -> Void)?
+    /// The deck's muted player while the track is a video. Drawn over the still image and under the
+    /// canvas, so a picture that has not arrived yet leaves the cover visible rather than black.
+    var videoPlayer: AVPlayer? = nil
 
     var body: some View {
         // Overlays of a flexible clear base, so the filled picture can't size the banner.
@@ -207,6 +211,12 @@ struct PlayerHeroBanner: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+                        .transition(.opacity)
+                }
+            }
+            .overlay {
+                if let videoPlayer {
+                    VideoSurface(player: videoPlayer)
                         .transition(.opacity)
                 }
             }

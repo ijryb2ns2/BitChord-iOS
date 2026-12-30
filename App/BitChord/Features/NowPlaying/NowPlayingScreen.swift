@@ -294,9 +294,12 @@ private struct PortraitPlayer: View {
                     isPlaying: player.isPlaying,
                     pausedForTransition: moving,
                     onCanvasRendered: { model.canvas.rendered = $0 },
-                    onCanvasFrame: canvasFrameHandler(main: main)
-                )
-                .docked(
+                    onCanvasFrame: canvasFrameHandler(main: main),
+                    // A video track shows the picture in place of the cover; the still underneath
+                    // stays as the fallback while the ladder is still being fetched.
+                    videoPlayer: (player.currentSong?.isVideo == true || player.currentSong?.isVideoOrigin == true)
+                        && model.videoDeck.isShowing ? model.videoDeck.player : nil
+                )                .docked(
                     open: CGRect(x: 0, y: 0, width: size.width, height: bannerHeight),
                     shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true)
                 )
