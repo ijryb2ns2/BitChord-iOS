@@ -72,7 +72,7 @@ struct AccountScreen: View {
                     // own row rather than a second address under one of the two above. It comes
                     // back with the rest of the scrobbling, and its key stays in the keychain.
                     SettingsRow(symbol: "cloud.fill", title: "Resonance",
-                                subtitle: "Self-hosted scrobbling — back with the rest, \(L10n.backInFutureVersion.lowercased())",
+                                subtitle: "Self-hosted scrobbling, back with the rest",
                                 enabled: false)
                 }
             }
