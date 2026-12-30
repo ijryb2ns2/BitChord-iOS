@@ -1179,7 +1179,12 @@ public enum InnerTubeParser {
         default: break
         }
         if rowType == "video" { return true }
-        return wide && looksLikeMusicVideo(title: title, subtitle: subtitle)
+        // A wide thumbnail on its own is not a music video: audio uploads, lyric sheets and fan
+        // uploads all ship 16:9 art, and marking those as pictures put a video deck behind tracks
+        // that have no picture. So the fallback also wants the row to say so in words.
+        let videoWords = ["video", "mv", "影片", "音樂錄影帶"]
+        let saysVideo = videoWords.contains { subtitle.lowercased().contains($0) }
+        return wide && saysVideo && looksLikeMusicVideo(title: title, subtitle: subtitle)
     }
 
     /// The playlists the account can be asked to add a track to.

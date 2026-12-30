@@ -99,6 +99,9 @@ struct AlbumPlaylistScreen: View {
                 // back to hidden just as the header's own title had gone under it.
                 VStack(spacing: 0) {
                 header(page: page, palette: palette, artHeight: artHeight, wide: wide, songs: tracks.sorted, playtime: tracks.playtime)
+                    // A wide header has no picture running up under the bar, so it starts clear of
+                    // it; without this its title sat behind the bar and the bar kept its own title.
+                    .padding(.top, wide ? topInset + 6 : 0)
                     .id("header")
                 LazyVStack(spacing: 0) {
                     if searching {
@@ -207,47 +210,53 @@ struct AlbumPlaylistScreen: View {
         // picture across the top of the page *and* drew it again as the 300pt card, so an album
         // whose art carries the composition read as the same image twice, one blurred, one sharp.
         // The card is the picture here; the page's wash is already behind everything.
-        HStack(alignment: .top, spacing: 34) {
-            ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: false),
-                          collage: page.type == .playlist ? collageUrls(songs) : [])
-                .frame(width: 300, height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(page.title)
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(palette.onBackgroundColor)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("detail.title")
-                    .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
-                if !credit.isEmpty {
-                    creditLine(credit, artist: artist, palette: palette)
-                }
-                if !meta.isEmpty {
-                    Text(meta)
-                        .font(CollectionsType.labelSmall)
-                        .tracking(0.7)
-                        .foregroundStyle(palette.onBackgroundVariantColor)
-                        .lineLimit(1)
-                }
-                if let description = page.description, !description.isEmpty {
-                    Text(description)
-                        .font(.system(size: 17))
-                        .foregroundStyle(palette.onBackgroundVariantColor)
-                        .lineLimit(4)
-                        .padding(.top, 6)
-                }
-                if !songs.isEmpty {
-                    actionRow(page: page, songs: songs)
-                        .padding(.top, 18)
-                }
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 34) {
+                    ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: false),
+                                  collage: page.type == .playlist ? collageUrls(songs) : [])
+                        .frame(width: 300, height: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(page.title)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(palette.onBackgroundColor)
+                            .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("detail.title")
+                        if !credit.isEmpty {
+                            creditLine(credit, artist: artist, palette: palette)
+                        }
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(CollectionsType.labelSmall)
+                                .tracking(0.7)
+                                .foregroundStyle(palette.onBackgroundVariantColor)
+                                .lineLimit(1)
+                        }
+                        if let description = page.description, !description.isEmpty {
+                            Text(description)
+                                .font(.system(size: 17))
+                                .foregroundStyle(palette.onBackgroundVariantColor)
+                                .lineLimit(4)
+                                .padding(.top, 6)
+                        }
+                        if !songs.isEmpty {
+                            actionRow(page: page, songs: songs)
+                                .padding(.top, 18)
+                        }
+                    }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 40)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+            // The bar takes the title once the whole header has gone under it, not when
+            // the title itself touches the bar: with the title at the top of the page the
+            // two overlapped and the bar kept its own copy over the content.
+            Color.clear.frame(height: 1)
+                .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
         }
-        .padding(.horizontal, 40)
-        .padding(.top, 28)
-        .padding(.bottom, 26)
     }
 
     /// What the page draws as its sleeve: the release's own picture, and for a playlist whose

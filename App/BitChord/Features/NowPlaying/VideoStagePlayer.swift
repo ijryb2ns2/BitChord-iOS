@@ -23,6 +23,11 @@ struct VideoStagePlayer: View {
     @State private var immersive = false
 
     private var pane: PlayerPane { model.panes.pane }
+    /// What the picture is given. Every control is laid out inside this, so opening a panel moves
+    /// the transport and its buttons left with the picture instead of drawing them over the words.
+    private var pictureWidth: CGFloat { max(0, size.width - panelWidth) }
+    private var gutter: CGFloat { compact ? 24 : 40 }
+    private var controlsWidth: CGFloat { max(0, min(1080, pictureWidth - gutter * 2)) }
     private var compact: Bool { size.height < NowPlayingLayout.landscapeCompactHeight }
 
     /// The column the panel takes. The PC gives the lyrics roughly a fifth of the window and the
@@ -48,7 +53,6 @@ struct VideoStagePlayer: View {
                     .clipped()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            chrome
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .gesture(
@@ -68,12 +72,15 @@ struct VideoStagePlayer: View {
         // the backdrop, with the list beside it taking the rest.
         StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
                      rounded: pane == .queue)
+            .overlay(alignment: .top) {
+                if !immersive { chrome }
+            }
             .overlay(alignment: .bottom) {
                 if !immersive {
                     VStack(spacing: compact ? 6 : 10) {
                         if pane != .queue {
                             controls
-                                .frame(width: max(0, min(1080, size.width - (compact ? 48 : 80))))
+                                .frame(width: controlsWidth)
                         }
                         // The two corners the PC keeps in every state: the lyrics on the left,
                         // the sound and the queue on the right.

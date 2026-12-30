@@ -296,11 +296,19 @@ final class AppleArtistArtLoader {
         let height = dictionaries.compactMap { number($0["height"]) }.first
         let targetWidth = min(width, maxWidth)
         let targetHeight = height.map { $0 * targetWidth / max(width, 1) } ?? targetWidth
-        return url
+        var resolved = url
             .replacingOccurrences(of: "{w}", with: String(Int(targetWidth.rounded())))
             .replacingOccurrences(of: "{h}", with: String(Int(targetHeight.rounded())))
             .replacingOccurrences(of: "{c}", with: "bb")
             .replacingOccurrences(of: "{f}", with: format)
+        // Apple writes the extension into the template rather than as `{f}`: `.../{w}x{h}bb.jpg`.
+        // Asking for a png therefore means swapping the suffix, and a png is the only form of the
+        // logo that keeps its transparency — the jpg came back on an opaque white card.
+        if format == "png", resolved.hasSuffix(".jpg") {
+            resolved.removeLast(4)
+            resolved += ".png"
+        }
+        return resolved
     }
 
     /// Apple names its colours as six hex digits with no prefix.

@@ -327,6 +327,14 @@ public final class YTMusicRepository: Sendable {
 
     /// The inverse of ``resolveAudio(for:using:)``: the music video of a catalogue track, or nil when
     /// there isn't one (remembered, unless the search itself failed).
+    /// Video uploads that carry the song rather than being the music video: lyric sheets, static
+    /// visualisers, audio rips, fan edits. Titles say so, which is what this reads.
+    static func isNotMusicVideoUpload(_ title: String) -> Bool {
+        let text = title.lowercased()
+        let words = ["lyric", "visualiser", "visualizer", "audio", "fan made", "fanmade", "reaction"]
+        return words.contains { text.contains($0) }
+    }
+
     public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
         guard !song.isVideo else { return nil }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
@@ -343,7 +351,12 @@ public final class YTMusicRepository: Sendable {
                 if case .track(let found) = result { return found }
                 return nil
             }
-            if let match = matcher.bestMatch(among: candidates, for: song) {
+            // A lyric video or a visualiser is the same recording as the song but not the music
+            // video the listener asked to see: when a clean upload is among the results the noisy
+            // ones leave contention, so "convert to video" lands on the official cut.
+            let clean = candidates.filter { !Self.isNotMusicVideoUpload($0.title) }
+            let pool = clean.isEmpty ? candidates : clean
+            if let match = matcher.bestMatch(among: pool, for: song) {
                 DebugLog.d(Self.log, "video switch: '\(song.title)' -> '\(match.title)' (\(query))")
                 await caches.storeVideoVersion(match, for: song.videoId)
                 return match

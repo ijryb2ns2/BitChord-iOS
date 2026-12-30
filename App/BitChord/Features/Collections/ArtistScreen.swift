@@ -518,8 +518,19 @@ struct ArtistScreen: View {
     }
 
     private func open(_ item: ShelfItem) {
-        guard let route = Self.route(for: item) else { return }
-        model.router.open(route)
+        // A videos shelf's card is a picture, not a page: its browse id is a watch id, and asking
+        // the detail screen to open it found no album to draw and did nothing. Play it, and bring
+        // the player up, the way tapping a video anywhere else does.
+        switch item.cardAction {
+        case .play(let song):
+            player.play([song], startAt: 0, source: QueueSource(title: item.title, type: .browse,
+                                                                id: item.browseId ?? item.videoId ?? ""))
+            model.router.nowPlaying.open()
+        case .open(let route):
+            model.router.open(route)
+        case .none:
+            break
+        }
     }
 
     /// Where a card on an artist page goes (MainActivity's `onSectionItemClick`): opened as an album
