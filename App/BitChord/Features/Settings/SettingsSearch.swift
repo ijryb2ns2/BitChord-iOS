@@ -52,7 +52,7 @@ enum SettingsRowID: String, CaseIterable, Hashable {
          spatialAudio, equalizer
     // Appearance
     case theme, reduceAnimation, reduceDynamicBlur, fullScreenCoverArt, legacyMeshGradient,
-         animatedCoverArt, animatedCoverCellular, artistVideos, spotifyCanvas, syncedLyrics, lyricsBlur,
+         animatedCoverArt, animatedCoverCellular, artistVideos, artistSignature, spotifyCanvas, syncedLyrics, lyricsBlur,
          lyricsSources, translationLanguage
     // Storage
     case songCacheLimit, clearSongCache, clearImageCache
@@ -143,6 +143,7 @@ enum SettingsCatalog {
             // "spotify" with animated covers off turns up the switch that brings that row back.
             row(.animatedCoverArt, L10n.animatedCoverArt, "canvas", "video", "spotify"),
             row(.artistVideos, "Artist videos", "artist", "video", "music video", "shelf"),
+            row(.artistSignature, "Artist signatures", "artist", "signature", "handwriting", "ink", sub: true),
         ]
         if v.animatedCanvas {
             appearance += [
