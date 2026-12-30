@@ -128,7 +128,8 @@ public actor ArtistSignatureClient {
             let urlText = (asset?["url"] as? String)
                 ?? (entry["url"] as? String)
                 ?? (entry["original_url"] as? String)
-            guard let urlText, let url = URL(string: urlText), let url.scheme?.hasPrefix("http") == true else { continue }
+            guard let urlText, let url = URL(string: urlText),
+                  url.scheme?.hasPrefix("http") == true else { continue }
             let format = ((asset?["format"] as? String) ?? (entry["format"] as? String) ?? "").lowercased()
             let aspect = (entry["aspect"] as? Double) ?? Double(entry["aspect"] as? Int ?? 0)
             let width = (entry["width"] as? Double) ?? 0
