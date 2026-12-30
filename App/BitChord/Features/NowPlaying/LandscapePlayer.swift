@@ -170,6 +170,14 @@ struct LandscapePlayer: View {
                     offset: CGSize(width: PlayerSkipSwipe.artworkOffset(translation: model.swipeTranslation), height: 0)
                 )
                 ZStack {
+                    // A video track puts the picture in the sleeve's slot rather than beside it: the
+                    // 16:9 strip is the landscape layout's whole left column, and a cover next to a
+                    // video of the same song reads as two songs.
+                    if (song.isVideo || song.isVideoOrigin), model.videoDeck.isShowing {
+                        VideoSurface(player: model.videoDeck.player)
+                            .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: false))
+                            .allowsHitTesting(false)
+                    } else {
                     PlayerSleeve(
                         image: image,
                         canvas: model.canvas.canvas,
@@ -182,6 +190,7 @@ struct LandscapePlayer: View {
                     .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: model.scrub.scrubbing)
                     // The sleeve takes no touches; the Best Part pill on its foot does.
                     .allowsHitTesting(false)
+                    }
                     ArtworkFootOverlay(song: song, model: model, rect: rect, pose: pose, visible: !model.panes.panelOpen)
                 }
             }
