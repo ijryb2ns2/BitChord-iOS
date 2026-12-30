@@ -85,6 +85,19 @@ enum PlayerPlaybackOrigin {
 /// Title and artist, the heart, and the menu. The title opens the album and the artist the artist,
 /// when YouTube gave ids for them. Liking is about this song, so it sits by the credits; guests
 /// get nothing to tap, and neither does a local file, which has no YouTube identity to rate.
+extension Song {
+    /// The credit the desktop deck prints under the title: the artist, then the album it was
+    /// played from, " • " between them. The album is left off when it would only repeat what the
+    /// artist line already says (a single whose name is the song, a video with no album).
+    var creditLine: String {
+        let album = (albumName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !album.isEmpty, album.caseInsensitiveCompare(title) != .orderedSame,
+              album.caseInsensitiveCompare(artist) != .orderedSame else { return artist }
+        if artist.isEmpty { return album }
+        return "\(artist) • \(album)"
+    }
+}
+
 struct PlayerCredits: View {
     let song: Song
     let model: NowPlayingModel
@@ -113,7 +126,7 @@ struct PlayerCredits: View {
                 .contentShape(Rectangle())
                 .onTapGesture { open(song.albumId) }
                 .accessibilityAddTraits(song.albumId == nil ? [] : .isLink)
-                PlayerMarqueeText(text: song.artist, font: compact ? .subheadline.weight(.medium) : .title3.weight(.medium),
+                PlayerMarqueeText(text: song.creditLine, font: compact ? .subheadline.weight(.medium) : .title3.weight(.medium),
                             color: .white.opacity(0.55), enabled: !compact,
                             startDelay: titleOverflowing ? PlayerMarqueeText.artistStagger : 0)
                     .contentShape(Rectangle())
@@ -121,9 +134,9 @@ struct PlayerCredits: View {
                     .accessibilityAddTraits(song.artistId == nil ? [] : .isLink)
                     .accessibilityIdentifier("nowPlaying.artist")
             }
-            .id("\(song.title)\u{1F}\(song.artist)")
+            .id("\(song.title)\u{1F}\(song.creditLine)")
             .transition(.opacity)
-            .animation(.easeInOut(duration: 0.3), value: "\(song.title)\u{1F}\(song.artist)")
+            .animation(.easeInOut(duration: 0.3), value: "\(song.title)\u{1F}\(song.creditLine)")
             if app.accounts.isSignedIn && song.localUri == nil {
                 let liked = player.likeStatus(of: song) == .like
                 Button {

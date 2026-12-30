@@ -203,12 +203,20 @@ struct VideoStagePlayer: View {
         VStack(alignment: .leading, spacing: compact ? 6 : 10) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
-                        .font(.system(size: compact ? 16 : 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(song.title)
+                            .font(.system(size: compact ? 16 : 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if song.isExplicit == true {
+                            Image(systemName: AppSymbol.explicit)
+                                .font(.system(size: compact ? 10 : 11))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .accessibilityHidden(true)
+                        }
+                    }
                     if !song.artist.isEmpty {
-                        Text(song.artist)
+                        Text(song.creditLine)
                             .font(.system(size: compact ? 12 : 14))
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(1)
