@@ -608,6 +608,22 @@ public final class AppSettings {
         didSet { writeCredential(.listenBrainzToken, listenBrainzToken) }
     }
 
+    /// A Resonance server: its address, the account's name, and the API key that account made.
+    /// No provider is implied and none is prefilled — Resonance is self-hosted, so a guessed
+    /// address would send a listener's history somewhere they never chose.
+    public var resonanceServer: String = "" {
+        didSet { write(.resonanceServer, resonanceServer) }
+    }
+
+    public var resonanceUsername: String = "" {
+        didSet { write(.resonanceUsername, resonanceUsername) }
+    }
+
+    /// Keychain-backed.
+    public var resonanceKey: String = "" {
+        didSet { writeCredential(.resonanceKey, resonanceKey) }
+    }
+
     public var listenBrainzPrimaryArtistOnly: Bool = false {
         didSet { write(.listenBrainzPrimaryArtistOnly, listenBrainzPrimaryArtistOnly) }
     }
@@ -1021,6 +1037,9 @@ public final class AppSettings {
         scrobbleDelaySeconds = readInt(.scrobbleDelaySeconds, default: 180)
         listenBrainzEnabled = readBool(.listenBrainzEnabled, default: false)
         listenBrainzToken = readCredential(.listenBrainzToken)
+        resonanceServer = readString(.resonanceServer) ?? ""
+        resonanceUsername = readString(.resonanceUsername) ?? ""
+        resonanceKey = readCredential(.resonanceKey)
         listenBrainzPrimaryArtistOnly = readBool(.listenBrainzPrimaryArtistOnly, default: false)
         spotifySpdcToken = readCredential(.spotifySpdcToken)
 

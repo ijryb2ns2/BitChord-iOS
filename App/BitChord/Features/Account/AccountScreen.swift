@@ -68,6 +68,12 @@ struct AccountScreen: View {
                 SettingsGroup(header: L10n.scrobbling, footer: L10n.scrobblingPausedFooter) {
                     SettingsRow(symbol: "cloud.fill", title: "ListenBrainz", subtitle: L10n.backInFutureVersion, enabled: false)
                     SettingsRow(symbol: AppSymbol.history, title: "Last.fm", subtitle: L10n.backInFutureVersion, enabled: false)
+                    // Resonance is a self-hosted server a listener names themselves, so it is its
+                    // own row rather than a second address under one of the two above. It comes
+                    // back with the rest of the scrobbling, and its key stays in the keychain.
+                    SettingsRow(symbol: "cloud.fill", title: "Resonance",
+                                subtitle: "Self-hosted scrobbling — back with the rest, \(L10n.backInFutureVersion.lowercased())",
+                                enabled: false)
                 }
             }
         }

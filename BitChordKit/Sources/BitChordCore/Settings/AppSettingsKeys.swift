@@ -176,6 +176,11 @@ extension AppSettings {
         case lastfmApiKey = "lastfm_api_key"
         case lastfmSecret = "lastfm_secret"
         case listenBrainzToken = "listenbrainz_token"
+        /// Self-hosted Resonance: where, who, and the account's own key. The key is a credential in
+        /// the keychain; the other two are ordinary settings.
+        case resonanceServer = "resonance_server"
+        case resonanceUsername = "resonance_username"
+        case resonanceKey = "resonance_key"
         case spotifySpdcToken = "spotify_spdc_token"
         case discordToken = "discord_token"
         case webdavPassword = "webdav_password"
