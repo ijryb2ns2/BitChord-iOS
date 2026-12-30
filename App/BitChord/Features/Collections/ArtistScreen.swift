@@ -25,6 +25,15 @@ struct ArtistScreen: View {
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
+    /// The page's shelves minus the ones the listener switched off. A shelf whose cards are
+    /// pictures is dropped whole rather than filtered card by card: keeping the heading with no
+    /// cards under it reads worse than no section at all.
+    private var visibleShelves: [HomeShelf] {
+        let shelves = page.sections
+        guard !settings.artistVideos else { return shelves }
+        return shelves.filter { shelf in !shelf.items.contains { $0.isVideo == true } }
+    }
+
     private var page: DetailPage {
         store.page(browseId) ?? DetailPage(
             browseId: browseId, title: seed?.title ?? "", subtitle: seed?.subtitle ?? "",
@@ -90,7 +99,9 @@ struct ArtistScreen: View {
                 case .success(let all):
                     topSongs(CollectionsLimits.topSongs(of: all), page: page, palette: palette, width: size.width)
                 }
-                ForEach(Array(page.sections.enumerated()), id: \.offset) { _, shelf in
+                // A Videos shelf is drawn only while the switch is on. Every other shelf here holds
+                // no video cards, so this filter costs them nothing.
+                ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
                     releaseShelf(shelf, palette: palette)
                         .padding(.top, 22)
                 }
