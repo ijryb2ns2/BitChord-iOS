@@ -398,8 +398,9 @@ public final class YTMusicRepository: Sendable {
         // with nothing. Asked before the remembered answer: a stale search guess must not keep
         // "convert to video" landing on the wrong picture.
         if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo {
-            if let cached = await caches.videoVersion(song.videoId), cached.song.videoId != other.videoId {
-                DebugLog.d(Self.log, "video switch: pair '\(other.videoId)' replaces an earlier guess '\(cached.song.videoId)'")
+            if let cached = await caches.videoVersion(song.videoId), let guessed = cached.song,
+               guessed.videoId != other.videoId {
+                DebugLog.d(Self.log, "video switch: pair '\(other.videoId)' replaces an earlier guess '\(guessed.videoId)'")
             }
             await caches.storeVideoVersion(other, for: song.videoId)
             return other
