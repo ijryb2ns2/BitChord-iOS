@@ -1048,27 +1048,53 @@ public enum InnerTubeParser {
     /// official answer to "which video is this song" — the one the phone and the desktop take
     /// before they ever search — so the switch lands on the label's own upload in one request,
     /// instead of guessing from search results.
-    static func parseVersionPair(_ root: InnerTubeJSON, videoId: String) -> (isVideo: Bool, other: Song?)? {
+    static func parseVersionPair(_ root: InnerTubeJSON, videoId: String) -> VersionPairInfo? {
         for wrapper in collectRenderers(root, "playlistPanelVideoWrapperRenderer") {
             guard let primary = wrapper.o("primaryRenderer").o("playlistPanelVideoRenderer"),
                   let primaryId = primary.s("videoId") else { continue }
             let counterparts = wrapper.a("counterpart") ?? []
-            let counterpartRows = counterparts.compactMap {
+            let rows = counterparts.compactMap {
                 $0.o("counterpartRenderer").o("playlistPanelVideoRenderer")
             }
             if primaryId == videoId {
-                if let other = counterpartRows.first.flatMap(panelSong) {
-                    return (isVideo: panelRowIsVideo(primary), other: other)
-                }
-            } else if counterpartRows.contains(where: { $0.s("videoId") == videoId }),
-                      let selfRow = counterpartRows.first(where: { $0.s("videoId") == videoId }) {
-                return (isVideo: panelRowIsVideo(selfRow), other: panelSong(primary))
+                guard let other = rows.first.flatMap(panelSong) else { continue }
+                return VersionPairInfo(
+                    isVideo: panelRowIsVideo(primary),
+                    other: other,
+                    // The map is stated from the primary's timeline to the counterpart's.
+                    map: rows.first.flatMap(timeMapOf)
+                )
+            }
+            // The asked-about cut may be the counterpart: then the pair is read the other way
+            // round, and its map inverted to still be "from this cut to the other one".
+            if let index = rows.firstIndex(where: { $0.s("videoId") == videoId }),
+               let other = panelSong(primary) {
+                let selfRow = rows[index]
+                let entry: InnerTubeJSON? = counterparts.indices.contains(index) ? counterparts[index] : nil
+                return VersionPairInfo(
+                    isVideo: panelRowIsVideo(selfRow),
+                    other: other,
+                    map: entry.flatMap(timeMapOf)?.inverted()
+                )
             }
         }
         if let own = collectRenderers(root, "playlistPanelVideoRenderer").first(where: { $0.s("videoId") == videoId }) {
-            return (isVideo: panelRowIsVideo(own), other: nil)
+            return VersionPairInfo(isVideo: panelRowIsVideo(own), other: nil, map: nil)
         }
         return nil
+    }
+
+    /// A counterpart's `segmentMap`, the stretches both cuts share. int64s arrive as strings on
+    /// some clients and numbers on others, so both forms are read.
+    static func timeMapOf(_ counterpart: InnerTubeJSON) -> VersionTimeMap? {
+        let rows = counterpart.o("segmentMap").a("segment") ?? []
+        let segments = rows.compactMap { row -> VersionSegment? in
+            guard let from = row.ms("primaryVideoStartTimeMilliseconds"),
+                  let to = row.ms("counterpartVideoStartTimeMilliseconds"),
+                  let length = row.ms("durationMilliseconds"), length > 0 else { return nil }
+            return VersionSegment(fromStartMs: from, toStartMs: to, durationMs: length)
+        }
+        return segments.isEmpty ? nil : VersionTimeMap(segments: segments)
     }
 
     /// The account's own state for one track, read off the watch queue's row menu: the thumbs rating,

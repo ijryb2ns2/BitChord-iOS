@@ -274,7 +274,32 @@ public final class YTMusicRepository: Sendable {
 
     // MARK: - Versions (song ↔ music video)
 
+    /// The pairs already read this session, both ways round: the second switch of a track asks
+    /// YouTube nothing, and the way back names the cut it came from.
+    private let pairMemory = VersionPairMemory()
+
     public func cachedAudioVersion(videoId: String) async -> Song? { await caches.audioVersion(videoId) }
+
+    /// What YouTube says about `song`: song or video, its paired other cut, and their time map.
+    /// One watch-queue request, remembered both ways, so the desktop's switch costs the same here.
+    public func versionInfo(for song: Song) async -> VersionPairInfo? {
+        guard !song.videoId.isEmpty else { return nil }
+        if let held = pairMemory.value(for: song.videoId), held.other != nil { return held }
+        guard let root = try? await client.next(videoId: song.videoId),
+              let info = InnerTubeParser.parseVersionPair(root, videoId: song.videoId) else {
+            return pairMemory.value(for: song.videoId)
+        }
+        if info.other != nil { pairMemory.hold(info, for: song.videoId, askedAbout: song) }
+        return info
+    }
+
+    /// Where `positionMs` of `song` falls in `other`, from YouTube's own segment map; nil when the
+    /// two are not a stated pair (a searched counterpart has no measured alignment of its own).
+    public func timeMapInOther(from song: Song, to other: Song) -> VersionTimeMap? {
+        guard let held = pairMemory.value(for: song.videoId),
+              let partner = held.other, partner.videoId == other.videoId else { return nil }
+        return held.map
+    }
     public func cachedVideoVersion(videoId: String) async -> Song? { await caches.videoVersion(videoId)?.song }
 
     /// The catalogue (audio-only) release of a music-video upload, found the way the "Switch to
@@ -289,14 +314,18 @@ public final class YTMusicRepository: Sendable {
     /// the Videos filter, so every candidate is audio-only.
     public func resolveAudio(for song: Song, using matcher: some SongVersionMatching) async -> Song {
         guard song.isVideo else { return song }
-        if let cached = await caches.audioVersion(song.videoId) { return cached }
         // YouTube's own pair first, as the phone and the desktop do: the watch queue names the
-        // catalogue cut of a video, which needs no search and cannot land on a re-upload.
+        // catalogue cut of a video, which needs no search and cannot land on a re-upload. It is
+        // asked before the remembered answer, because an earlier search may have stored a guess
+        // and YouTube's pair is an answer — the remembered guess must not outrank it.
         if let pair = await versionPair(for: song), let other = pair.other, pair.isVideo, !other.isVideo {
-            DebugLog.d(Self.log, "audio switch: '\(song.title)' -> paired '\(other.title)'")
+            if let cached = await caches.audioVersion(song.videoId), cached.videoId != other.videoId {
+                DebugLog.d(Self.log, "audio switch: pair '\(other.videoId)' replaces an earlier guess '\(cached.videoId)'")
+            }
             await caches.storeAudioVersion(other, for: song.videoId)
             return other
         }
+        if let cached = await caches.audioVersion(song.videoId) { return cached }
         // A search that throws is not an answer, so its empty list must not become the remembered
         // miss either: an offline moment would otherwise keep every video in the lookahead as its
         // own audio for the rest of the session. A song with no usable title asks nothing, and is
@@ -333,9 +362,8 @@ public final class YTMusicRepository: Sendable {
     }
 
     /// YouTube's own Song/Video pair for `song`, read off its watch queue.
-    private func versionPair(for song: Song) async -> (isVideo: Bool, other: Song?)? {
-        guard !song.videoId.isEmpty, let root = try? await client.next(videoId: song.videoId) else { return nil }
-        return InnerTubeParser.parseVersionPair(root, videoId: song.videoId)
+    private func versionPair(for song: Song) async -> VersionPairInfo? {
+        await versionInfo(for: song)
     }
 
     /// The inverse of ``resolveAudio(for:using:)``: the music video of a catalogue track, or nil when
@@ -365,15 +393,18 @@ public final class YTMusicRepository: Sendable {
 
     public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
         guard !song.isVideo else { return nil }
-        if let cached = await caches.videoVersion(song.videoId) { return cached.song }
         // YouTube pairs the cuts itself, and the watch queue names that pair: one request, the
         // label's own upload, and no guessing. The search below is only for songs YouTube pairs
-        // with nothing.
+        // with nothing. Asked before the remembered answer: a stale search guess must not keep
+        // "convert to video" landing on the wrong picture.
         if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo {
-            DebugLog.d(Self.log, "video switch: '\(song.title)' -> paired '\(other.title)'")
+            if let cached = await caches.videoVersion(song.videoId), cached.song.videoId != other.videoId {
+                DebugLog.d(Self.log, "video switch: pair '\(other.videoId)' replaces an earlier guess '\(cached.song.videoId)'")
+            }
             await caches.storeVideoVersion(other, for: song.videoId)
             return other
         }
+        if let cached = await caches.videoVersion(song.videoId) { return cached.song }
         // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
         // query and every query actually answered.
         var queries = matcher.searchQueries(for: song)

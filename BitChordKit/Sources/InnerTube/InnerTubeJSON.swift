@@ -440,6 +440,15 @@ extension InnerTubeJSON {
         self[key]?.primitiveContent
     }
 
+    /// A millisecond count under `key`, whichever way the client stated it: `"1234"`, `1234`,
+    /// or a fraction. Nil when absent or not a number.
+    func ms(_ key: String) -> Int? {
+        guard let text = s(key)?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if let whole = Int(text) { return whole }
+        if let fraction = Double(text) { return Int(fraction) }
+        return nil
+    }
+
     /// A `runs` text joined back together; "" when there are none.
     func runs() -> String {
         (a("runs") ?? []).map { $0.s("text") ?? "" }.joined()

@@ -27,6 +27,9 @@ struct SongActionsSheet: View {
     @State private var showingAutomixOverview = false
     @State private var links: Song?
     @State private var resolvingLinks = false
+    /// A song ↔ video switch is being looked up: the row says so instead of closing at once, so
+    /// the wait is visible rather than a menu that disappeared and a player that did nothing yet.
+    @State private var switchingVersion = false
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -268,10 +271,22 @@ struct SongActionsSheet: View {
                 EmptyView()
             }
             if offersVersion {
-                SheetActionRow(symbol: song.isVideo ? AppSymbol.musicNote : "video",
-                               label: song.isVideo ? L10n.convertToAudio : L10n.convertToVideo, accent: palette.accentColor) {
-                    close()
-                    Task { await player.switchVersion() }
+                if switchingVersion {
+                    loadingRow(symbol: song.isVideo ? AppSymbol.musicNote : "video",
+                               label: song.isVideo ? L10n.convertToAudio : L10n.convertToVideo, palette: palette)
+                } else {
+                    SheetActionRow(symbol: song.isVideo ? AppSymbol.musicNote : "video",
+                                   label: song.isVideo ? L10n.convertToAudio : L10n.convertToVideo, accent: palette.accentColor) {
+                        switchingVersion = true
+                        let asked = song.videoId
+                        Task {
+                            await player.switchVersion()
+                            switchingVersion = false
+                            // A switch that landed on another cut closes the menu; one that found
+                            // nothing leaves the player's notice to say so.
+                            if player.currentSong?.videoId != asked { close() }
+                        }
+                    }
                 }
             }
             SheetDivider(color: palette.dividerColor, vertical: 6)

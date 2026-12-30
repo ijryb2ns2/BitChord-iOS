@@ -415,6 +415,13 @@ private struct QualityChip: View {
 
     var body: some View {
         Menu {
+            // 1440p and 4K exist on YouTube as VP9/AV1, which AVPlayer cannot decode; saying so
+            // beats a rung that quietly lands on the same 1080 picture.
+            Button {} label: {
+                Label("1440p / 4K needs a decoder iOS lacks", systemImage: "info.circle")
+            }
+            .disabled(true)
+            Divider()
             ForEach(Self.rungs, id: \.self) { height in
                 Button {
                     Task { @MainActor in await deck.changeQuality(to: height, song: song, following: player) }

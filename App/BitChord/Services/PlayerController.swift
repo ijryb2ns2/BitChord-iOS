@@ -2,6 +2,7 @@ import AudioCache
 import AudioDSP
 import BitChordCore
 import Foundation
+import InnerTube
 import Observation
 import Playback
 import PlaybackPolicy
@@ -86,6 +87,12 @@ final class PlayerController {
     @ObservationIgnored var versionFinder: (@MainActor (Song) async -> Song?)?
     /// Measures the offset between two versions (Automix's VersionAudioAligner), in ms.
     @ObservationIgnored var versionAligner: (@MainActor (Song, Song) async -> Int64?)?
+    /// YouTube's own time map from one cut to the other (InnerTube's segmentMap). Asked before the
+    /// aligner: a stated map is exact and free, the aligner costs a decode of both cuts.
+    @ObservationIgnored var versionTimeMap: (@MainActor (Song, Song) async -> VersionTimeMap?)?
+    /// Reads a track's song/video pair ahead of the switch being pressed, so the menu answers
+    /// instantly. Also handed the rows after it, so the next one is already read.
+    @ObservationIgnored var versionPrefetch: (@MainActor (Song, [Song]) async -> Void)?
     /// Whether a Listen Together party member put the current track on, for "Played by".
     @ObservationIgnored var playedBy: (@MainActor (Song) -> String?)?
     /// The second look for a better copy of a track that started below what was asked for
@@ -726,7 +733,13 @@ final class PlayerController {
             return
         }
         var offsetMs: Int64 = 0
-        if !fromTheTop, settings.smartVersionAlignment, let versionAligner {
+        var mappedMs: Int64?
+        if !fromTheTop, let versionTimeMap, let map = await versionTimeMap(song, other) {
+            // YouTube states the alignment itself: no measuring, no waiting, and it lands on the
+            // same music rather than on a similar waveform.
+            mappedMs = Int64(map.map(Int(engine.position * 1_000)))
+        }
+        if mappedMs == nil, !fromTheTop, settings.smartVersionAlignment, let versionAligner {
             // No transition may start while the two cuts are being measured: the swap owns the
             // standby deck from here (Android's `versionSwapActive`).
             holdingTransitionsForSwap = true
@@ -748,7 +761,7 @@ final class PlayerController {
         // song changes (Android's `keepVideoId = original.videoId`).
         if !song.isVideo, other.isVideo { keepVideoId = other.videoId }
         // The playhead as it is now, not as it was before the measurement: the track played on.
-        let positionMs = fromTheTop ? 0 : Self.alignedPosition(sourceMs: Int64(engine.position * 1_000), offsetMs: offsetMs,
+        let positionMs = fromTheTop ? 0 : Self.alignedPosition(sourceMs: mappedMs ?? Int64(engine.position * 1_000), offsetMs: offsetMs,
                                                                targetDurationMs: Int64(other.durationMillis))
         swapCurrent(to: other, atMs: positionMs)
         if musicOnlyHold != nil { play() }
@@ -1107,6 +1120,10 @@ final class PlayerController {
         let checkpointed = previous.flatMap { lastCheckpointMs[Self.itemID(for: $0)] } ?? 0
         let previousPosition = reason.previousEnded ? max(live, checkpointed) : (checkpointed > 0 ? checkpointed : live)
         lastStartedSong = song
+        if !continuedSwap, let versionPrefetch {
+            let following = Array(queue.state.upcoming.prefix(2))
+            Task { await versionPrefetch(song, following) }
+        }
         // Only the new track's entry (just checkpointed, or about to be) is worth keeping.
         // A repeat starts the row over: the last lap's end is not where this lap stands.
         lastCheckpointMs = reason == .repeated ? [:] : lastCheckpointMs.filter { $0.key == Self.itemID(for: song) }

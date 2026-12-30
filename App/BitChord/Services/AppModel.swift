@@ -398,6 +398,16 @@ final class AppModel {
         qualityUpgrades.follow(ceiling)
         let alignment = versionAlignment
         player.versionAligner = { source, target in await alignment.offset(from: source, to: target) }
+        // YouTube's stated alignment first: the desktop seeks by it and never measures, which is
+        // why its switch is instant and always lands on the same bar.
+        player.versionTimeMap = { [weak self] source, target in
+            self?.repository.timeMapInOther(from: source, to: target)
+        }
+        player.versionPrefetch = { [weak self] song, following in
+            guard let self else { return }
+            _ = await self.repository.versionInfo(for: song)
+            for next in following { _ = await self.repository.versionInfo(for: next) }
+        }
         alignment.publishStatus(to: player)
     }
 
