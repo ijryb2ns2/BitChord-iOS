@@ -97,7 +97,7 @@ struct NowPlayingScreen: View {
         // player that opened onto a video asked nobody for the full rung and drew the artwork
         // instead: switching the track to its video cut showed the frame in the bar and nothing
         // here. Taking it on the way up also hands the picture back when the screen closes.
-        .task(id: videoDeckKey) {
+        .task(id: "\(player.currentSong?.videoId ?? "")-\(player.currentSong?.isVideo == true)") {
             await app.videoDeck.track(player.currentSong, following: player)
         }
         .onDisappear { app.videoDeck.teardown() }
