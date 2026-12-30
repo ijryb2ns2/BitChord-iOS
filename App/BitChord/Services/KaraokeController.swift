@@ -100,7 +100,18 @@ final class KaraokeController {
                 // the network. It owns the bar's first fifth, the model the rest, so a slow download
                 // reads as 12% rather than as a pass that has not started.
                 func copy() async throws -> URL {
-                    let stream = try await resolver.resolve(song.videoId)
+                    // Audio only, and small: the playback stream of a music video is the picture
+                    // and the sound together, tens of megabytes that take longer to arrive and
+                    // more chances to expire mid-copy. Karaoke needs the sound, so it asks for the
+                    // m4a the downloader would take (128 kbps, a few megabytes a track), which is
+                    // also what the desktop's own karaoke fetches.
+                    let stream: ResolvedYouTubeStream
+                    do {
+                        stream = try await resolver.resolveForDownload(song.videoId, maxKbps: 128)
+                    } catch {
+                        Self.logger.warning("Karaoke: audio-only resolve failed, using playback stream: \(error.localizedDescription, privacy: .public)")
+                        stream = try await resolver.resolve(song.videoId)
+                    }
                     let headers = await resolver.mediaHeaders(for: stream.url)
                     // The model reads a whole track, so the copy has to be whole: a ranged read
                     // would hand it a fragment and the mask would run out halfway through the song.
@@ -145,6 +156,7 @@ final class KaraokeController {
             } catch {
                 Self.logger.error("Karaoke failed: \(error.localizedDescription, privacy: .public)")
                 let message = self.explain(error)
+                TrackLog.w("Karaoke", "karaoke failed for \(song.videoId): \(message) — \(error.localizedDescription)", about: song.videoId)
                 self.phase = .failed(message)
                 self.failureDetail = "\(self.stage == .download ? "Downloading the audio" : "Separating"): \(message) — \(error.localizedDescription)"
                 // Said once, above the mini player: the menu's row only has room for "Failed".
@@ -172,6 +184,12 @@ final class KaraokeController {
                 return "The instrumental couldn't be written to disk"
             case .cancelled:
                 return "The pass was cancelled"
+            }
+        }
+        if let fetch = error as? AutomixRemoteAudioFetcher.FetchError {
+            switch fetch {
+            case .httpStatus(let status): return "The audio copy was refused (HTTP \(status))"
+            case .empty: return "The audio copy came back empty"
             }
         }
         if error is URLError { return "The audio copy didn't download" }
