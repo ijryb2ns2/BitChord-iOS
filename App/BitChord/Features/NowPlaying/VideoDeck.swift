@@ -90,6 +90,35 @@ final class VideoDeck {
         isShowing = true
         stageNote = "Loading video…"
         do {
+            // The small rung first: 144p is a few hundred kilobytes and puts a frame up in a
+            // second or two, where the full rung's resolve and buffer is what made the stage sit
+            // black until the chorus was over. The wanted height follows behind and swaps in.
+            let quick = try await resolver.resolveVideo(song.videoId, maxHeight: 144)
+            guard loadedVideoId == song.videoId else { return }
+            videoHeight = quick.videoHeight
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: quick)))
+            player.isMuted = true
+            startFollowing(controller)
+            Task { [weak self] in
+                guard let self, self.maxHeight > 144 else { return }
+                guard let full = try? await resolver.resolveVideo(song.videoId, maxHeight: self.maxHeight) else { return }
+                guard self.loadedVideoId == song.videoId, self.player.currentItem != nil,
+                      self.maxHeight > 144 else { return }
+                let at = self.player.currentTime().seconds
+                self.videoHeight = full.videoHeight
+                self.player.replaceCurrentItem(with: AVPlayerItem(asset: self.asset(for: full)))
+                self.player.isMuted = true
+                if at.isFinite, at > 0 {
+                    self.player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
+                                     toleranceBefore: .zero, toleranceAfter: .zero,
+                                     completionHandler: { _ in })
+                }
+            }
+            return
+        } catch {
+            // Fall through to the plain resolve, which walks the ladder on its own.
+        }
+        do {
             let stream = try await resolver.resolveVideo(song.videoId, maxHeight: maxHeight)
             guard loadedVideoId == song.videoId else { return }
             videoHeight = stream.videoHeight
