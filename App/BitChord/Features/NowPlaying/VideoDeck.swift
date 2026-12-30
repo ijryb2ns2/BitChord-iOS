@@ -101,8 +101,11 @@ final class VideoDeck {
         guard let song else { return }
         await track(song, following: controller)
         if at.isFinite, at > 0 {
+            // The completion form, so this stays the synchronous seek rather than the async
+            // overload the surrounding `async` makes Swift pick.
             player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
-                        toleranceBefore: .zero, toleranceAfter: .zero)
+                        toleranceBefore: .zero, toleranceAfter: .zero,
+                        completionHandler: nil)
         }
     }
 
