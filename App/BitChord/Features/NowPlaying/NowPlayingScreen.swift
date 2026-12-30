@@ -93,6 +93,14 @@ struct NowPlayingScreen: View {
         .onChange(of: ObjectIdentifier(app.currentLyrics), initial: true) {
             model.attachLyrics(app.currentLyrics)
         }
+        // The picture is the screen's own deck. The bar has a second, thumbnail-sized one, so a
+        // player that opened onto a video asked nobody for the full rung and drew the artwork
+        // instead: switching the track to its video cut showed the frame in the bar and nothing
+        // here. Taking it on the way up also hands the picture back when the screen closes.
+        .task(id: videoDeckKey) {
+            await app.videoDeck.track(player.currentSong, following: player)
+        }
+        .onDisappear { app.videoDeck.teardown() }
         .task(id: PlayerArtworkLoader.url(for: player.currentSong)) {
             await model.artwork.load(PlayerArtworkLoader.url(for: player.currentSong))
         }
@@ -779,6 +787,12 @@ private struct PortraitPlayer: View {
     /// The video the hero should draw, when the deck is playing one for this track. Read out here
     /// rather than inline: the banner's initialiser already carries a dozen arguments, and a
     /// three-term ternary inside it pushed the type-checker past its limit.
+    /// What re-runs the deck's load: the track, and whether it has a picture at all.
+    private var videoDeckKey: String {
+        let song = player.currentSong
+        return "\(song?.videoId ?? "")-\(song?.isVideo == true)"
+    }
+
     private func heroVideoForCurrentTrack() -> AVPlayer? {
         guard let song = player.currentSong, song.isVideo || song.isVideoOrigin, app.videoDeck.isShowing else {
             return nil

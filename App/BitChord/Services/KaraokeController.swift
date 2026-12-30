@@ -96,14 +96,22 @@ final class KaraokeController {
                 // The model reads a whole track, so the copy has to be whole: a ranged read would
                 // hand it a fragment and the mask would run out halfway through the song.
                 let fetcher = AutomixRemoteAudioFetcher(headers: headers)
-                let local = try await fetcher.localCopy(of: stream.url)
+                // The copy is the silent half of the wait, and the longest one: a whole track over
+                // the network. It owns the bar's first fifth, the model the rest, so a slow download
+                // reads as 12% rather than as a pass that has not started.
+                let local = try await fetcher.localCopy(of: stream.url) { fraction in
+                    Task { @MainActor [weak self] in
+                        guard case .preparing = self?.phase else { return }
+                        self?.phase = .preparing(progress: min(0.2, max(0, fraction) * 0.2))
+                    }
+                }
                 defer { try? FileManager.default.removeItem(at: local) }
 
                 Self.logger.info("Karaoke: separating \(song.videoId, privacy: .public) from \(local.lastPathComponent, privacy: .public)")
                 let stem = try await self.separator.separate(videoId: song.videoId, audio: local) { value in
                     Task { @MainActor [weak self] in
                         guard case .preparing = self?.phase else { return }
-                        self?.phase = .preparing(progress: value)
+                        self?.phase = .preparing(progress: 0.2 + 0.8 * min(1, max(0, value)))
                     }
                 }
                 try Task.checkCancellation()

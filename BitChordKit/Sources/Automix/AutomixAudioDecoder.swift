@@ -603,12 +603,31 @@ public struct AutomixRemoteAudioFetcher: Sendable {
 
     /// Downloads `url` (or its first ``maxBytes``) and returns the local file. The caller deletes it.
     public func localCopy(of url: URL) async throws -> URL {
+        let request = downloadRequest(for: url)
+        let (downloaded, response) = try await session.download(for: request)
+        return try finish(downloaded, of: url, response: response)
+    }
+
+    /// The same copy, reporting how much of the body has arrived. A whole track is tens of
+    /// megabytes, and the silent download is indistinguishable from a hang: karaoke's first minute
+    /// sat at 0% for that reason.
+    public func localCopy(of url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let collector = DownloadCollector(directory: directory, progress: progress)
+        let (downloaded, response) = try await collector.fetch(downloadRequest(for: url))
+        return try finish(downloaded, of: url, response: response)
+    }
+
+    private func downloadRequest(for url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let maxBytes, maxBytes > 0 {
             request.setValue("bytes=0-\(maxBytes - 1)", forHTTPHeaderField: "Range")
         }
-        let (downloaded, response) = try await session.download(for: request)
+        return request
+    }
+
+    /// Checks the answer, then parks the body under a name AVFoundation can parse and returns it.
+    private func finish(_ downloaded: URL, of url: URL, response: URLResponse) throws -> URL {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             try? FileManager.default.removeItem(at: downloaded)
             throw FetchError.httpStatus(http.statusCode)
@@ -652,5 +671,63 @@ public struct AutomixRemoteAudioFetcher: Sendable {
         guard patched != original, patched.count == original.count else { return }
         try handle.seek(toOffset: 0)
         try handle.write(contentsOf: patched)
+    }
+}
+
+/// A download task that reports its progress. `URLSession.download(for:)` is silent until the body
+/// is whole; this one hands a fraction out as it arrives, and parks the finished file itself —
+/// the delegate's own temporary file is deleted as soon as the callback returns.
+private final class DownloadCollector: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let directory: URL
+    private let onProgress: @Sendable (Double) -> Void
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var parked: (URL, URLResponse)?
+    private var failure: Error?
+
+    init(directory: URL, progress: @escaping @Sendable (Double) -> Void) {
+        self.directory = directory
+        self.onProgress = progress
+    }
+
+    func fetch(_ request: URLRequest) async throws -> (URL, URLResponse) {
+        let session = URLSession(configuration: BitChordHTTP.makeConfiguration(), delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            session.downloadTask(with: request).resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        onProgress(min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        let target = directory.appendingPathComponent("automix-download-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: location, to: target)
+            parked = (target, downloadTask.response ?? URLResponse())
+        } catch {
+            failure = error
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let continuation = self.continuation
+        self.continuation = nil
+        if let error {
+            continuation?.resume(throwing: error)
+        } else if let failure {
+            continuation?.resume(throwing: failure)
+        } else if let parked {
+            continuation?.resume(returning: parked)
+        } else {
+            continuation?.resume(throwing: AutomixRemoteAudioFetcher.FetchError.empty)
+        }
     }
 }

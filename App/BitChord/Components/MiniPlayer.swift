@@ -152,8 +152,10 @@ struct MiniPlayer: View {
                         .transition(.opacity)
                 }
             }
-            .task(id: song.videoId) {
-                await app.miniVideoDeck.track(song, following: player)
+            .task(id: song.videoId + (router.nowPlaying.coversMiniArt ? "-covered" : "")) {
+                // Under the open player the bar's tile is covered, so its 144p deck stands down and
+                // the screen's own brings the picture up; uncovering it starts the bar's again.
+                await app.miniVideoDeck.track(router.nowPlaying.coversMiniArt ? nil : song, following: player)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .background(

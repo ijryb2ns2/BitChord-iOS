@@ -56,14 +56,32 @@ final class AppleArtistArtLoader {
     }
 
     private func fetch(artistName: String) async -> AppleArtistArt? {
-        guard let page = await Self.artistPageUrl(name: artistName) else { return nil }
+        guard let hit = await Self.searchArtist(name: artistName) else { return nil }
+        // The catalogue API first: it answers with the editorial video and the trimmed logo in one
+        // short JSON reply, and it doesn't depend on a page hydrating itself in a web view. That
+        // was the failure: `music.apple.com` served a Safari agent its ~2 MB web-player shell, the
+        // shell carries a `serialized-server-data` tag with no artist in it, and the reader took
+        // that at `didFinish` — before the page's own JavaScript had fetched anything. So the artist
+        // fell back to a photograph and a line of text, with no lettering and no loop.
+        if let token = await AppleWebToken.shared.value(),
+           let art = await Self.catalogArtist(id: hit.id, storefront: hit.storefront, token: token) {
+            return art
+        }
+        // The page, as a browser hydrates it: slower, and it may still be the shell, but it is the
+        // other place Apple puts the logo.
+        guard let page = URL(string: hit.pageUrl) else { return nil }
         guard let json = await Self.serializedServerData(at: page) else { return nil }
         return Self.parse(json)
     }
 
-    // MARK: - Apple Music page, by name
+    struct ArtistHit: Sendable {
+        var id: String
+        var storefront: String
+        var pageUrl: String
+    }
 
-    private static func artistPageUrl(name: String) async -> URL? {
+    /// iTunes' search, matched on the name exactly: the catalogue id and the page it links to.
+    static func searchArtist(name: String) async -> ArtistHit? {
         var components = URLComponents(string: "https://itunes.apple.com/search")
         components?.queryItems = [
             URLQueryItem(name: "term", value: name),
@@ -74,6 +92,7 @@ final class AppleArtistArtLoader {
               let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
 
         struct Hit: Decodable {
+            var artistId: Int?
             var artistName: String
             var artistLinkUrl: String
         }
@@ -82,11 +101,89 @@ final class AppleArtistArtLoader {
         }
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
               let hit = reply.results.first(where: { normalized($0.artistName) == normalized(name) }),
-              // The link carries the artist's slug; the bare id answers with a redirect to it.
-              let page = URL(string: hit.artistLinkUrl.components(separatedBy: "?").first ?? hit.artistLinkUrl)
+              let id = hit.artistId.map(String.init) ?? linkId(hit.artistLinkUrl)
         else { return nil }
-        return page
+        // `https://music.apple.com/us/artist/slug/979458609?uo=4` — the storefront is the path's
+        // first segment, and the slug is dropped: the bare id answers with a redirect to it.
+        let path = URL(string: hit.artistLinkUrl)?.pathComponents ?? []
+        let storefront = path.count > 1 ? path[1] : "us"
+        let pageUrl = hit.artistLinkUrl.components(separatedBy: "?").first ?? hit.artistLinkUrl
+        return ArtistHit(id: id, storefront: storefront, pageUrl: pageUrl)
     }
+
+    private static func linkId(_ link: String) -> String? {
+        URL(string: link)?.lastPathComponent
+    }
+
+    // MARK: - The catalogue API
+
+    /// `amp-api.music.apple.com` with the public web token the site's own JavaScript carries.
+    /// Answers `editorialVideo` (`motionArtistFullscreen16x9`'s `.m3u8` and its preview still) and
+    /// `editorialArtwork` (`musicContentColorLogoTrimmed`, a transparent PNG).
+    static func catalogArtist(id: String, storefront: String, token: String) async -> AppleArtistArt? {
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/artists/\(id)")
+        components?.queryItems = [URLQueryItem(name: "extend", value: "editorialArtwork,editorialVideo")]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
+        request.setValue(browserAgent, forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 12
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let first = (root["data"] as? [[String: Any]])?.first,
+              let attributes = first["attributes"] as? [String: Any] else { return nil }
+        return art(fromCatalog: attributes)
+    }
+
+    /// The catalogue reply, read the way the desktop's `parseCatalogArtist` reads it.
+    static func art(fromCatalog attributes: [String: Any]) -> AppleArtistArt? {
+        let artwork = attributes["artwork"] as? [String: Any]
+        let editorialArtwork = attributes["editorialArtwork"] as? [String: Any]
+        let logo = editorialArtwork?["musicContentColorLogoTrimmed"] as? [String: Any]
+        let editorialVideo = attributes["editorialVideo"] as? [String: Any]
+
+        // Wide first: the Mac/TV header is 16:9, and the square is what a phone gets.
+        var motionUrl: String?
+        var preview: [String: Any]?
+        for key in ["motionArtistFullscreen16x9", "motionArtistWide16x9", "motionArtistSquare1x1", "motionArtistSquare"] {
+            guard let asset = editorialVideo?[key] as? [String: Any] else { continue }
+            guard let video = asset["video"] as? String, video.hasPrefix("http") else { continue }
+            motionUrl = video
+            preview = asset["previewFrame"] as? [String: Any]
+            break
+        }
+
+        // The video's own still, then Apple's editorial backdrop, then the square portrait: the
+        // first two are the photo the artist's page is laid out over.
+        let backdrop = editorialArtwork?["centeredFullscreenBackground"] as? [String: Any]
+        guard let hero = preview ?? backdrop ?? artwork,
+              let heroUrl = filled(hero["url"], maxWidth: 4320, format: "jpg", dictionaries: [hero])
+        else { return nil }
+
+        let logoUrl = logo.flatMap { filled($0["url"], maxWidth: 1200, format: "png", dictionaries: [$0]) }
+        let logoAspect: Double = {
+            guard let logo, let w = number(logo["width"]), let h = number(logo["height"]), w > 0, h > 0 else { return 1 }
+            return w / h
+        }()
+        let background = hex(preview?["bgColor"]) ?? hex(hero["bgColor"]) ?? "#000000"
+        let accent = hex(preview?["textColor1"]) ?? hex(logo?["textColor1"]) ?? hex(hero["textColor1"]) ?? background
+
+        return AppleArtistArt(
+            heroUrl: heroUrl,
+            heroAspect: 1165.0 / 604.0,
+            logoUrl: logoUrl,
+            logoAspect: logoAspect,
+            motionUrl: motionUrl,
+            background: background,
+            keyColor: accent
+        )
+    }
+
+    static let browserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    // MARK: - Apple Music page, by name
 
     /// Case, accents and punctuation are not what makes two names different.
     static func normalized(_ name: String) -> String {
@@ -210,6 +307,75 @@ final class AppleArtistArtLoader {
     private static func hex(_ value: Any?) -> String? {
         guard let text = value as? String, text.count == 6 else { return nil }
         return "#" + text.lowercased()
+    }
+}
+
+/// The public web token `music.apple.com` hands its own JavaScript, and which it accepts at
+/// `amp-api.music.apple.com`. Nothing account-bound: the desktop's `webToken.ts` scrapes the same
+/// two strings out of the same two files.
+actor AppleWebToken {
+    static let shared = AppleWebToken()
+    private var cached: String?
+    private var inFlight: Task<String?, Never>?
+
+    func value() async -> String? {
+        if let cached { return cached }
+        if let inFlight { return await inFlight.value }
+        let task = Task { await AppleWebToken.fetch() }
+        inFlight = task
+        let token = await task.value
+        inFlight = nil
+        if let token { cached = token }
+        return token
+    }
+
+    private static func fetch() async -> String? {
+        guard let page = URL(string: "https://music.apple.com/us/new"),
+              let html = try? await text(page),
+              let asset = firstMatch("assets/index~[A-Za-z0-9_~.-]+\\.js", in: html),
+              let script = URL(string: "https://music.apple.com/" + asset),
+              let js = try? await text(script) else { return nil }
+        return token(in: js)
+    }
+
+    private static func text(_ url: URL) async throws -> String {
+        var request = URLRequest(url: url)
+        request.setValue(AppleArtistArtLoader.browserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 20
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        matches(pattern, in: text, limit: 1).first
+    }
+
+    private static func matches(_ pattern: String, in text: String, limit: Int) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).prefix(limit).compactMap {
+            Range($0.range, in: text).map { String(text[$0]) }
+        }
+    }
+
+    /// The site's own token, picked out of a 3 MB bundle: several JWTs live there, and only the
+    /// one whose issuer is `AMPWebPlay` is the catalogue's.
+    static func token(in js: String) -> String? {
+        let candidates = matches("eyJ[A-Za-z0-9_.-]{120,}", in: js, limit: 24)
+        for candidate in candidates {
+            let parts = candidate.split(separator: ".")
+            guard parts.count >= 2 else { continue }
+            var payload = String(parts[1])
+                .replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/")
+            while payload.count % 4 != 0 { payload += "=" }
+            guard let data = Data(base64Encoded: payload),
+                  let decoded = String(data: data, encoding: .utf8),
+                  decoded.contains("AMPWebPlay") else { continue }
+            return candidate
+        }
+        return nil
     }
 }
 
