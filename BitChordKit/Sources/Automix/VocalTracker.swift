@@ -82,6 +82,42 @@ final class VocalTracker: @unchecked Sendable {
 
     func release() { model.release() }
 
+    /// The model's whole mask — every bin of every frame, in the spectrogram's own
+    /// `(channel, bin, frame)` layout — rather than the band curve ``track(left:right:sampleRate:)``
+    /// reduces it to.
+    ///
+    /// Separation is the caller here, and it needs the bins: a curve says "someone is singing now",
+    /// a mask says "these 800 Hz came from them". Only the model's fixed width is padded, and the
+    /// padding is removed again so the mask lines up with the frames that were actually computed.
+    ///
+    /// Nil on a song whose sample rate is not the model's own: resampling would put the mask on a
+    /// timeline the renderer does not have, and a mask one frame off ruins the result quietly.
+    func mask(left: [Float], right: [Float], sampleRate: Double) -> [Float]? {
+        guard model.isConfigured else { return nil }
+        guard abs(sampleRate - VocalSpectrogram.sampleRate) < 0.5 else { return nil }
+        guard let spectrogram = VocalSpectrogram.compute(left: left, right: right) else { return nil }
+        guard spectrogram.frames <= Self.fixedFrames else { return nil }
+        let bins = spectrogram.bins
+        let frames = spectrogram.frames
+        return model.run(
+            shape: [1, VocalSpectrogram.channels, bins, Self.fixedFrames],
+            fill: { input in Self.fillFixedFrames(input, values: spectrogram.values, bins: bins, frames: frames) },
+            read: { outputs, mix in
+                guard let output = outputs.first, output.count == mix.count else { return nil }
+                var mask = [Float](repeating: 0, count: VocalSpectrogram.channels * bins * frames)
+                for channel in 0..<VocalSpectrogram.channels {
+                    for bin in 0..<bins {
+                        let row = channel * bins + bin
+                        let from = row * Self.fixedFrames
+                        let to = row * frames
+                        for frame in 0..<frames { mask[to + frame] = output[from + frame] }
+                    }
+                }
+                return mask
+            }
+        )
+    }
+
     /// Whether the model can run in this build and on this device.
     var isAvailable: Bool { model.isAvailable }
 
