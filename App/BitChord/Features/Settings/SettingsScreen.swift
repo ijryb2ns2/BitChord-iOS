@@ -1,6 +1,6 @@
 import BitChordCore
 import Automix
-import BitChordKit
+import Foundation
 import Lyrics
 import Replay
 import Sources

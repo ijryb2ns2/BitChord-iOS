@@ -185,7 +185,7 @@ public actor KaraokeSeparator {
         }
 
         let destination = KaraokeStore.stemURL(for: videoId)
-        try KaraokeStore.ensureDirectory()
+        _ = try KaraokeStore.ensureDirectory()
         let temporary = destination
             .deletingPathExtension()
             .appendingPathExtension("partial.m4a")
