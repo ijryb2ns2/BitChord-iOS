@@ -1,3 +1,4 @@
+import Automix
 import BitChordKit
 import SwiftUI
 

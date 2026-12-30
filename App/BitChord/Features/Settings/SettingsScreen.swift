@@ -1,4 +1,5 @@
 import BitChordCore
+import Automix
 import BitChordKit
 import Lyrics
 import Replay
