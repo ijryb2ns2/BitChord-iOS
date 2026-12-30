@@ -203,53 +203,51 @@ struct AlbumPlaylistScreen: View {
     /// beside it, and the actions under the words rather than across the bottom of a picture.
     private func desktopHeader(page: DetailPage, palette: ArtworkPalette, artHeight: CGFloat, songs: [Song],
                                credit: String, meta: String, artist: Song?) -> some View {
-        ZStack(alignment: .bottom) {
-            DetailArtworkHeaderBackground(artwork: sleeveArtwork(page, songs: songs, wide: true),
-                                          pixels: page.wideHeaderUrl != nil ? ArtworkSize.player : ArtworkSize.header,
-                                          cropAnchor: page.hasHeaderPicture ? .top : .center,
-                                          palette: palette, artHeight: artHeight,
-                                          reduceBlur: settings.reduceDynamicBlur, canvas: canvas)
-            HStack(alignment: .top, spacing: 34) {
-                ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: true),
-                              collage: page.type == .playlist ? collageUrls(songs) : [])
-                    .frame(width: 300, height: 300)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(page.title)
-                        .font(.system(size: 40, weight: .bold))
-                        .foregroundStyle(palette.onBackgroundColor)
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("detail.title")
-                        .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
-                    if !credit.isEmpty {
-                        creditLine(credit, artist: artist, palette: palette)
-                    }
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .font(CollectionsType.labelSmall)
-                            .tracking(0.7)
-                            .foregroundStyle(palette.onBackgroundVariantColor)
-                            .lineLimit(1)
-                    }
-                    if let description = page.description, !description.isEmpty {
-                        Text(description)
-                            .font(.system(size: 17))
-                            .foregroundStyle(palette.onBackgroundVariantColor)
-                            .lineLimit(4)
-                            .padding(.top, 6)
-                    }
-                    if !songs.isEmpty {
-                        actionRow(page: page, songs: songs)
-                            .padding(.top, 18)
-                    }
+        // No full-bleed copy of the sleeve behind the card. The desktop painted the release's
+        // picture across the top of the page *and* drew it again as the 300pt card, so an album
+        // whose art carries the composition read as the same image twice, one blurred, one sharp.
+        // The card is the picture here; the page's wash is already behind everything.
+        HStack(alignment: .top, spacing: 34) {
+            ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: false),
+                          collage: page.type == .playlist ? collageUrls(songs) : [])
+                .frame(width: 300, height: 300)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(page.title)
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("detail.title")
+                    .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
+                if !credit.isEmpty {
+                    creditLine(credit, artist: artist, palette: palette)
                 }
-                Spacer(minLength: 0)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(CollectionsType.labelSmall)
+                        .tracking(0.7)
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .lineLimit(1)
+                }
+                if let description = page.description, !description.isEmpty {
+                    Text(description)
+                        .font(.system(size: 17))
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .lineLimit(4)
+                        .padding(.top, 6)
+                }
+                if !songs.isEmpty {
+                    actionRow(page: page, songs: songs)
+                        .padding(.top, 18)
+                }
             }
-            .padding(.horizontal, 40)
-            .padding(.bottom, 26)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 40)
+        .padding(.top, 28)
+        .padding(.bottom, 26)
     }
 
     /// What the page draws as its sleeve: the release's own picture, and for a playlist whose
@@ -626,7 +624,9 @@ struct ReleaseSleeve: View {
                     HStack(spacing: 0) { tile(collage[2], size: side / 2); tile(collage[3], size: side / 2) }
                 }
             } else if let artwork, !artwork.isEmpty {
-                AsyncImage(url: URL(string: artwork)) { image in
+                // The card is 300pt wide, so a 120-pixel playlist thumbnail was being stretched
+                // five times its own size. Ask the CDN for the size the card is drawn at.
+                AsyncImage(url: Artwork.resized(artwork, to: 640).flatMap(URL.init(string:))) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.white.opacity(0.08)
@@ -641,7 +641,7 @@ struct ReleaseSleeve: View {
 
     @ViewBuilder
     private func tile(_ url: String, size: CGFloat) -> some View {
-        AsyncImage(url: URL(string: url)) { image in
+        AsyncImage(url: Artwork.resized(url, to: 400).flatMap(URL.init(string:))) { image in
             image.resizable().scaledToFill()
         } placeholder: {
             Color.white.opacity(0.08)
