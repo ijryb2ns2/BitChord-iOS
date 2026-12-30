@@ -287,9 +287,31 @@ struct PlayerHeroState: Equatable {
 // MARK: - Layout
 
 enum NowPlayingLayout {
-    /// The player's side margin (Android's `PLAYER_GUTTER`).
+    /// The player's side margin (Android's `PLAYER_GUTTER`), tightened on the narrow phones and
+    /// widened on tablets so the column keeps a margin instead of hugging a 1024-point window.
+    static func gutter(width: CGFloat) -> CGFloat {
+        switch width {
+        case ..<380: return 24     // 375-pt phones
+        case ..<420: return 28     // 390 and 430
+        case ..<600: return 30     // the Android figure
+        case ..<820: return 44     // iPad mini upright
+        case ..<1100: return 64    // 10.9" and 11"
+        default: return 80         // 12.9"
+        }
+    }
+    /// The default margin, for call sites with no size to read.
     static let gutter: CGFloat = 30
-    /// The widest the player's column gets on a big window.
+    /// The widest the player's column gets, by window class: a wider column on tablets rather
+    /// than the same 560-point strip floating in the middle of one.
+    static func maxWidth(width: CGFloat) -> CGFloat {
+        switch width {
+        case ..<600: return 520
+        case ..<820: return 560
+        case ..<1100: return 620
+        default: return 700
+        }
+    }
+    /// The default column width, for call sites with no size to read.
     static let maxWidth: CGFloat = 560
     /// The least a landscape window has to offer before the player splits into two columns.
     static let landscapeMinWidth: CGFloat = 560

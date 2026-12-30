@@ -82,6 +82,22 @@ final class DevicePlaylistStore {
         }
     }
 
+    /// Adds playlists read from a backup, keeping everything already here: a playlist the file
+    /// names that this device already has (same id) is skipped rather than duplicated, and one it
+    /// does not gets the id it came with so a re-import stays idempotent. Returns how many landed.
+    @discardableResult
+    func adopt(_ incoming: [DevicePlaylist]) -> Int {
+        load()
+        var added = 0
+        for playlist in incoming.reversed() {
+            guard !playlists.contains(where: { $0.id == playlist.id }) else { continue }
+            playlists.insert(playlist, at: 0)
+            added += 1
+        }
+        if added > 0 { persist() }
+        return added
+    }
+
     private func edit(_ browseId: String, _ change: (inout DevicePlaylist) -> Void) {
         load()
         guard let index = playlists.firstIndex(where: { $0.browseId == browseId }) else { return }

@@ -65,11 +65,14 @@ public struct ResolvedYouTubeStream: Sendable, Hashable {
     public var mediaHeaders: [String: String]
     /// When googlevideo stops honouring the URL (its `expire` parameter).
     public var expiresAt: Date?
+    /// The picture's height, on a video rendition; nil for audio and for formats that did not
+    /// say. What the player's quality badge reads.
+    public var videoHeight: Int?
 
     public init(
         videoId: String, url: URL, itag: Int, kbps: Int, mimeType: String, loudnessDb: Double? = nil,
         contentLength: Int64? = nil, approxDurationMs: Int64? = nil, clientName: String, profileId: String,
-        mediaHeaders: [String: String], expiresAt: Date? = nil
+        mediaHeaders: [String: String], expiresAt: Date? = nil, videoHeight: Int? = nil
     ) {
         self.videoId = videoId
         self.url = url
@@ -83,6 +86,7 @@ public struct ResolvedYouTubeStream: Sendable, Hashable {
         self.profileId = profileId
         self.mediaHeaders = mediaHeaders
         self.expiresAt = expiresAt
+        self.videoHeight = videoHeight
     }
 
     /// Whether these bytes carry a picture as well as a sound. YouTube names its video ladder

@@ -30,7 +30,7 @@ struct LandscapePlayer: View {
 
     var body: some View {
         let compact = size.height < NowPlayingLayout.landscapeCompactHeight
-        let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
+        let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter(width: size.width)
         ZStack(alignment: .top) {
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                 .dockFade()
@@ -55,11 +55,11 @@ struct LandscapePlayer: View {
                             .transition(.opacity)
                     case .lyrics:
                         LyricsPanel()
-                            .padding(.horizontal, NowPlayingLayout.gutter)
+                            .padding(.horizontal, gutter)
                             .transition(.opacity)
                     case .queue:
                         QueuePanel()
-                            .padding(.horizontal, NowPlayingLayout.gutter)
+                            .padding(.horizontal, gutter)
                             .transition(.opacity)
                     }
                 }
@@ -67,7 +67,7 @@ struct LandscapePlayer: View {
                 .clipped()
                 .animation(.easeInOut(duration: 0.22), value: model.panes.pane)
             }
-            .frame(maxWidth: Self.maxWidth)
+            .frame(maxWidth: size.width)
             .padding(.top, 24)
             .padding(.bottom, compact ? 8 : 20)
             .dockFade()
@@ -220,7 +220,7 @@ struct LandscapePlayer: View {
             PlayerCredits(song: song, model: model)
             PlayerDeck(song: song, model: model, showsActions: false, compact: compact)
         }
-        .frame(maxWidth: NowPlayingLayout.maxWidth)
+        .frame(maxWidth: NowPlayingLayout.maxWidth(width: size.width))
         .frame(maxHeight: .infinity)
     }
 }

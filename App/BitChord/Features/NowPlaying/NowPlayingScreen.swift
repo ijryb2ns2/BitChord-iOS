@@ -299,7 +299,8 @@ private struct PortraitPlayer: View {
                     onCanvasFrame: canvasFrameHandler(main: main),
                     // A video track shows the picture in place of the cover; the still underneath
                     // stays as the fallback while the ladder is still being fetched.
-                    videoPlayer: heroVideo
+                    videoPlayer: heroVideo,
+                    videoQualityLabel: heroVideo != nil ? app.videoDeck.qualityLabel : nil
                 )                .docked(
                     open: CGRect(x: 0, y: 0, width: size.width, height: bannerHeight),
                     shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true)
@@ -330,17 +331,17 @@ private struct PortraitPlayer: View {
                         panelBlock
                     }
                 }
-                .frame(maxWidth: NowPlayingLayout.maxWidth)
+                .frame(maxWidth: NowPlayingLayout.maxWidth(width: size.width))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, NowPlayingLayout.gutter)
+                .padding(.horizontal, NowPlayingLayout.gutter(width: size.width))
                 // Away while the lyrics are being read (``PlayerPaneState/deckShown(picking:)``).
                 // A pick owns the screen: the transport is hidden for as long as it is on, and a
                 // scroll that would reveal it is refused (see the panel's lower-half tap), so
                 // nothing brings the player back under somebody choosing lines.
                 if deckShown || deckMounted {
                     PlayerDeck(song: song, model: model, spread: spread)
-                        .frame(maxWidth: NowPlayingLayout.maxWidth)
-                        .padding(.horizontal, NowPlayingLayout.gutter)
+                        .frame(maxWidth: NowPlayingLayout.maxWidth(width: size.width))
+                        .padding(.horizontal, NowPlayingLayout.gutter(width: size.width))
                         .padding(.top, 8)
                         // The lyrics run on under it: a tap in a gap must not seek a row out of sight.
                         .contentShape(Rectangle())
@@ -437,7 +438,8 @@ private struct PortraitPlayer: View {
     /// Height the artwork block doesn't need, handed to the two gaps around the transport, where a
     /// tall screen should do its breathing — at most 48 pt, the rest back to the artwork.
     private var spread: CGFloat {
-        let width = min(size.width - NowPlayingLayout.gutter * 2, NowPlayingLayout.maxWidth)
+        let gutter = NowPlayingLayout.gutter(width: size.width)
+        let width = min(size.width - gutter * 2, NowPlayingLayout.maxWidth(width: size.width))
         let middle = size.height - Self.topStrip - deckBase - 8 - max(insets.bottom, 12) - 4 + insets.bottom
         let block = NowPlayingLayout.artTitleGap + NowPlayingLayout.headerHeight
         let wantArt = min(width, middle - block)

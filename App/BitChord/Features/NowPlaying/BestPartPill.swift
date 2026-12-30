@@ -68,10 +68,17 @@ struct BestPartPill: View {
         return seconds.isFinite ? Int64(seconds * 1_000) : 0
     }
 
+    /// Whether the deck is drawing the picture right now.
+    private var isVideoUp: Bool {
+        (song.isVideo || song.isVideoOrigin) && AppModel.current?.videoDeck.isShowing == true
+    }
+
     /// Not while Automix is mixing into the next track: what is ahead then is the next song, not
     /// this one's best part.
     private var isOffered: Bool {
-        guard settings.showBestPart, !player.isSmartMixInProgress,
+        // Not over a video playing full-bleed: the pill sits on a picture that is the point of
+        // the screen there, and Android takes it down for the same reason.
+        guard settings.showBestPart, !player.isSmartMixInProgress, !isVideoUp,
               let startMs = model.bestPartStartMs(for: song),
               !model.isBestPartHeard(for: song) else { return false }
         return BestPartAnalyzer.isAhead(positionMs: positionMs, startMs: startMs)

@@ -16,12 +16,13 @@ struct ExtractedStream: Sendable, Equatable {
     var profileId: String
     var headers: [String: String]
     var expiresAt: Date?
+    var height: Int?
 
     var resolved: ResolvedYouTubeStream {
         ResolvedYouTubeStream(
             videoId: videoId, url: url, itag: itag, kbps: kbps, mimeType: mimeType, loudnessDb: loudnessDb,
             contentLength: contentLength, approxDurationMs: approxDurationMs, clientName: clientName,
-            profileId: profileId, mediaHeaders: headers, expiresAt: expiresAt
+            profileId: profileId, mediaHeaders: headers, expiresAt: expiresAt, videoHeight: height
         )
     }
 }
@@ -597,7 +598,8 @@ actor InnerTubeStreamExtractor {
             clientName: profile.clientName,
             profileId: profile.id,
             headers: profile.mediaHeaders,
-            expiresAt: expires
+            expiresAt: expires,
+            height: format.videoHeight
         )
     }
 

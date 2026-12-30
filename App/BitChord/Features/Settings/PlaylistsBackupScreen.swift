@@ -1,6 +1,7 @@
 import BitChordCore
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Backups, as far as this app can take them without a cloud account of its own.
 ///
@@ -10,10 +11,12 @@ import SwiftUI
 /// the sheet lists. Google Drive is named, and honestly marked unconfigured: it needs an OAuth
 /// client this app does not ship.
 struct PlaylistsBackupScreen: View {
-    @Environment(AppSettings.self) private var settings
+    @Environment(AppModel.self) private var model
     @State private var file: URL?
     @State private var count = 0
     @State private var ready = false
+    @State private var importing = false
+    @State private var importStatus: String?
 
     var body: some View {
         List {
@@ -31,10 +34,23 @@ struct PlaylistsBackupScreen: View {
                     Text("Preparing…")
                         .foregroundStyle(.secondary)
                 }
+
+                Button {
+                    importing = true
+                } label: {
+                    Label("Import playlists file", systemImage: "square.and.arrow.down")
+                }
+                .accessibilityIdentifier("backup.importPlaylists")
+
+                if let importStatus {
+                    Text(importStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             } header: {
                 Text("Playlists")
             } footer: {
-                Text("One JSON file with every playlist kept on this device. Settings and listening history have their own export and import.")
+                Text("One JSON file with every playlist kept on this device. Settings and listening history have their own export and import. Importing adds the playlists the file holds and keeps the ones already here.")
             }
 
             Section {
@@ -61,7 +77,36 @@ struct PlaylistsBackupScreen: View {
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
         .task { prepare() }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
+            importPlaylists(result)
+        }
         .accessibilityIdentifier("screen.backup")
+    }
+
+    /// Whichever of a backup's shapes the file has: the store's own `[DevicePlaylist]` array, or
+    /// the older `{ "playlists": [...] }` wrapper. Nil when neither decodes.
+    private func playlists(in data: Data) throws -> [DevicePlaylist] {
+        let decoder = JSONDecoder()
+        if let list = try? decoder.decode([DevicePlaylist].self, from: data) { return list }
+        struct Wrapped: Decodable { let playlists: [DevicePlaylist] }
+        return try decoder.decode(Wrapped.self, from: data).playlists
+    }
+
+    private func importPlaylists(_ result: Result<[URL], Error>) {
+        do {
+            guard let url = try result.get().first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            let incoming = try playlists(in: data)
+            let added = CollectionsStore.shared(for: model).devicePlaylists.adopt(incoming)
+            importStatus = added == 0
+                ? "Nothing new: every playlist in that file is already here."
+                : "Added \(added) playlist\(added == 1 ? "" : "s")."
+            prepare()
+        } catch {
+            importStatus = "Could not read that file: \(error.localizedDescription)"
+        }
     }
 
     /// Copies the store's file into a dated one in `tmp`, so the share sheet hands over a backup

@@ -202,6 +202,8 @@ struct PlayerHeroBanner: View {
     /// The deck's muted player while the track is a video. Drawn over the still image and under the
     /// canvas, so a picture that has not arrived yet leaves the cover visible rather than black.
     var videoPlayer: AVPlayer? = nil
+    /// What the badge over the picture says while the deck is playing one ("720p").
+    var videoQualityLabel: String? = nil
 
     var body: some View {
         // Overlays of a flexible clear base, so the filled picture can't size the banner.
@@ -218,6 +220,22 @@ struct PlayerHeroBanner: View {
                 if let videoPlayer {
                     VideoSurface(player: videoPlayer)
                         .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                // The picture plays full-bleed, so the one fact the artwork cannot carry — what
+                // YouTube actually served — sits in the corner instead of in the stats sheet.
+                if videoPlayer != nil, let videoQualityLabel {
+                    Text(videoQualityLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.45), in: Capsule())
+                        .padding(.top, 8)
+                        .padding(.trailing, 12)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("player.videoQuality")
                 }
             }
             .overlay {

@@ -37,6 +37,8 @@ final class VideoDeck {
     private(set) var failure: String?
     /// The item's own failures, for the same reason.
     private(set) var itemFailed = false
+    /// The picture's height as the ladder reported it, for the quality badge.
+    private(set) var videoHeight: Int?
 
     let player = AVPlayer()
 
@@ -67,6 +69,7 @@ final class VideoDeck {
         do {
             let stream = try await resolver.resolveVideo(song.videoId, maxHeight: Self.maxHeight)
             guard loadedVideoId == song.videoId else { return }
+            videoHeight = stream.videoHeight
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: stream)))
             player.isMuted = true
             startFollowing(controller)
@@ -78,6 +81,13 @@ final class VideoDeck {
     }
 
     /// Drop the picture, e.g. when the listener turns video off or the track is audio-only.
+    /// What the badge over the picture says: the height YouTube served, or the cap when it did
+    /// not name one.
+    var qualityLabel: String {
+        if let videoHeight { return "\(videoHeight)p" }
+        return "≤\(Self.maxHeight)p"
+    }
+
     func teardown() {
         syncTask?.cancel()
         syncTask = nil
@@ -86,6 +96,7 @@ final class VideoDeck {
         isShowing = false
         loadedVideoId = nil
         itemFailed = false
+        videoHeight = nil
     }
 
     // MARK: - Clock
