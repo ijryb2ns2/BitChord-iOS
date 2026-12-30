@@ -71,8 +71,8 @@ struct VideoStagePlayer: View {
             .overlay(alignment: .bottom) {
                 if !immersive, pane != .queue {
                     controls
-                        .padding(.horizontal, compact ? 24 : 40)
-                        .padding(.bottom, compact ? 14 : 28)
+                        .frame(width: max(0, min(1080, size.width - (compact ? 48 : 80))))
+                        .padding(.bottom, compact ? 12 : 26)
                 }
             }
             .contentShape(Rectangle())
@@ -103,6 +103,10 @@ struct VideoStagePlayer: View {
 
     private var chrome: some View {
         VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.55))
+                .frame(width: 44, height: 4)
+                .padding(.top, 6)
             HStack(alignment: .top) {
                 Button {
                     router.nowPlaying.close()
@@ -143,8 +147,8 @@ struct VideoStagePlayer: View {
         .opacity(immersive ? 0.0 : 1.0)
     }
 
-    /// The deck over the picture, as the PC lays it out: who is singing on the left of the scrubber,
-    /// the transport under it, shuffle and repeat on the ends of that row.
+    /// The deck over the picture, as the PC lays it out: who is singing and the two buttons on the
+    /// left of the scrubber, then shuffle/transport/repeat as one centred group under it.
     private var controls: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -161,19 +165,35 @@ struct VideoStagePlayer: View {
                     }
                 }
                 Spacer(minLength: 0)
+                Button {
+                    _ = player.toggleLike(song)
+                } label: {
+                    Image(systemName: player.likeStatus(of: song) == .like ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.like)
+                Button {
+                    model.sheet = .songActions
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.more)
             }
             PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion,
                                badge: PlayerQuality.badge(player: player, app: app))
-            HStack(spacing: compact ? 18 : 26) {
+            HStack(spacing: compact ? 30 : 44) {
                 Button { player.toggleShuffle() } label: {
                     Image(systemName: "shuffle")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(player.shuffleEnabled ? Color.accentColor : .white.opacity(0.7))
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 0)
                 PlayerTransport(compact: compact)
-                Spacer(minLength: 0)
                 Button { player.cycleRepeatMode() } label: {
                     Image(systemName: "repeat")
                         .font(.system(size: 15, weight: .semibold))
@@ -181,13 +201,9 @@ struct VideoStagePlayer: View {
                 }
                 .buttonStyle(.plain)
             }
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, compact ? 16 : 22)
-        .padding(.vertical, compact ? 12 : 16)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.black.opacity(0.35))
-        )
+        .padding(.vertical, compact ? 6 : 8)
     }
 }
 
@@ -202,14 +218,21 @@ private struct StagePicture: View {
         GeometryReader { geo in
             let frame = Self.frame(in: CGSize(width: max(0, geo.size.width - inset * 2),
                                               height: max(0, geo.size.height - inset * 2)))
-            ZStack {
-                Color.black
+            if rounded {
                 VideoSurface(player: player)
                     .frame(width: frame.width, height: frame.height)
-                    .clipShape(RoundedRectangle(cornerRadius: rounded ? 14 : 0, style: .continuous))
-                    .shadow(color: rounded ? .black.opacity(0.4) : .clear, radius: rounded ? 18 : 0, y: 10)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: .black.opacity(0.4), radius: 18, y: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ZStack {
+                    Color.black
+                    VideoSurface(player: player)
+                        .frame(width: frame.width, height: frame.height)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

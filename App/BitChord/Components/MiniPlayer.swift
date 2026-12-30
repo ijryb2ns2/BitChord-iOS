@@ -160,7 +160,9 @@ struct MiniPlayer: View {
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(video ? Color.black : Color.clear)
+                    // Black only once there is a frame to put in it: an awaited 144p stream was
+                    // painting the tile black before its first frame, which read as a broken bar.
+                    .fill(video && app.miniVideoDeck.isShowing ? Color.black : Color.clear)
             )
             .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
