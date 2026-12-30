@@ -335,12 +335,34 @@ public final class YTMusicRepository: Sendable {
         return words.contains { text.contains($0) }
     }
 
+    /// An upload the label itself posted: its title says "Official Video", and the catalogue's own
+    /// cut is preferred over an equally matching re-upload when one is in the results.
+    static func isOfficialMusicVideo(_ title: String) -> Bool {
+        let text = title.lowercased()
+        return text.contains("official video") || text.contains("official music video")
+            || text.contains("official mv") || text.contains("(official")
+    }
+
+    static func officialVideoQuery(for song: Song) -> String? {
+        let title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let artist = song.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        return artist.isEmpty ? "\(title) official video" : "\(artist) \(title) official video"
+    }
+
     public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
         guard !song.isVideo else { return nil }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
         // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
         // query and every query actually answered.
-        let queries = matcher.searchQueries(for: song)
+        var queries = matcher.searchQueries(for: song)
+        // The catalogue's name for the song is what the matcher looks for; a video's title is the
+        // same words plus the label's own phrasing, so a second pass says "official video" when the
+        // first one came back with nothing usable.
+        if let query = Self.officialVideoQuery(for: song),
+           !queries.contains(where: { $0.lowercased().contains("official") }) {
+            queries.append(query)
+        }
         var everyQueryAnswered = !queries.isEmpty
         for query in queries {
             guard let results = try? await search(query: query, filter: .videos) else {
@@ -356,16 +378,22 @@ public final class YTMusicRepository: Sendable {
             // ones leave contention, so "convert to video" lands on the official cut.
             let clean = candidates.filter { !Self.isNotMusicVideoUpload($0.title) }
             let pool = clean.isEmpty ? candidates : clean
-            if let match = matcher.bestMatch(among: pool, for: song) {
+            // The label's own cut first: a re-upload can match the words just as well and still
+            // be the wrong picture, which is what "sometimes it grabs the wrong video" is.
+            let official = pool.filter { Self.isOfficialMusicVideo($0.title) }
+            let match = matcher.bestMatch(among: official.isEmpty ? pool : official, for: song)
+                ?? (official.isEmpty ? nil : matcher.bestMatch(among: pool, for: song))
+            if let match {
                 DebugLog.d(Self.log, "video switch: '\(song.title)' -> '\(match.title)' (\(query))")
                 await caches.storeVideoVersion(match, for: song.videoId)
                 return match
             }
         }
         DebugLog.w(Self.log, "video switch: no video match for '\(song.title)' by '\(song.artist)'")
-        if everyQueryAnswered {
-            await caches.storeVideoVersion(nil, for: song.videoId)
-        }
+        // A miss is not remembered: the first search is a guess at the catalogue's spelling, and a
+        // stored nil made every later "convert to video" answer instantly with nothing, which read
+        // as a button that worked only sometimes.
+        _ = everyQueryAnswered
         return nil
     }
 

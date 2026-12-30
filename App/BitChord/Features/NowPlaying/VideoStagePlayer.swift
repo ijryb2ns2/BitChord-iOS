@@ -17,6 +17,7 @@ struct VideoStagePlayer: View {
     @Environment(PlayerController.self) private var player
     @Environment(AppRouter.self) private var router
     @Environment(AppModel.self) private var app
+    @Environment(AppSettings.self) private var settings
 
     /// The video alone, chrome and column away. Toggled by the corner button, the way the PC's
     /// expand control behaves; any tap brings it back.
@@ -27,8 +28,16 @@ struct VideoStagePlayer: View {
     /// the transport and its buttons left with the picture instead of drawing them over the words.
     private var pictureWidth: CGFloat { max(0, size.width - panelWidth) }
     private var gutter: CGFloat { compact ? 24 : 40 }
-    private var controlsWidth: CGFloat { max(0, pictureWidth - gutter * 2) }
+    /// The PC keeps the deck to a column rather than running it from edge to edge: the scrubber
+    /// spans a little under half a thousand points, so the title and the two buttons sit over it
+    /// and the transport stays under its middle.
+    private var controlsWidth: CGFloat { min(620, max(0, pictureWidth - gutter * 2)) }
     private var compact: Bool { size.height < NowPlayingLayout.landscapeCompactHeight }
+    /// The first source the listener kept on their list: the name the capsule carries, as the
+    /// PC's `lrc.red ▾` names the one the lines came from.
+    private var currentLyricSource: LyricsSource? {
+        LyricsSource.ordered(settings.lyricsSourceOrder).first { settings.lyricsSources.contains($0) }
+    }
 
     /// The column the panel takes. The PC gives the lyrics roughly a fifth of the window and the
     /// queue half of it, and keeps what is left to the picture.
@@ -73,7 +82,16 @@ struct VideoStagePlayer: View {
         // The queue state draws the picture as the release card it is: rounded, inset, standing on
         // the backdrop, with the list beside it taking the rest.
         StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
-                     rounded: pane == .queue)
+                     rounded: pane == .queue, fill: pane != .queue)
+            .overlay {
+                // Only the bare picture takes the tap that brings the chrome back: as an overlay
+                // between the picture and its controls, it never sits in front of a button.
+                if immersive {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { immersive = false } }
+                }
+            }
             .overlay(alignment: .top) {
                 if !immersive { chrome }
             }
@@ -126,8 +144,6 @@ struct VideoStagePlayer: View {
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { if immersive { withAnimation(.easeInOut(duration: 0.2)) { immersive = false } } }
             .accessibilityIdentifier("nowPlaying.videoStage")
     }
 
@@ -139,15 +155,69 @@ struct VideoStagePlayer: View {
         case .main:
             Color.clear
         case .lyrics:
-            LyricsPanel()
-                .padding(.horizontal, compact ? 18 : 26)
-                .transition(.opacity)
+            VStack(spacing: 0) {
+                lyricsBar
+                    .padding(.horizontal, compact ? 16 : 22)
+                    .padding(.bottom, 6)
+                LyricsPanel()
+                    .padding(.horizontal, compact ? 18 : 26)
+            }
+            .transition(.opacity)
         case .queue:
             QueuePanel()
                 .padding(.horizontal, compact ? 18 : 28)
                 .padding(.top, compact ? 8 : 18)
                 .transition(.opacity)
         }
+    }
+
+    // MARK: - Lyrics bar
+
+    /// The PC's capsule over the words: which source the lines came from, karaoke, and the offset
+    /// that lines them up. Each one is the sheet the player already has, so the column carries the
+    /// same three ways to fix a wrong lyric as the song's own menu does.
+    private var lyricsBar: some View {
+        HStack(spacing: 0) {
+            Button { router.present(.lyricsSources) } label: {
+                HStack(spacing: 6) {
+                    Text(currentLyricSource?.label ?? L10n.lyricsSources)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.lyricsSources)
+            Button { app.karaoke.toggle() } label: {
+                Image(systemName: app.karaoke.phase == .on ? "mic.slash" : "mic")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(app.karaoke.phase == .on ? Color.accentColor : .white)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Karaoke")
+            .accessibilityIdentifier("lyrics.karaoke")
+            Button { router.present(.lyricsOffset) } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.lyricsOffset)
+            .accessibilityIdentifier("lyrics.offset")
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 36)
+        .background(Capsule().fill(Color.white.opacity(0.12)))
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     // MARK: - Chrome
@@ -223,24 +293,33 @@ struct VideoStagePlayer: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button {
-                    _ = player.toggleLike(song)
-                } label: {
-                    Image(systemName: player.likeStatus(of: song) == .like ? "star.fill" : "star")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
+                HStack(spacing: compact ? 10 : 14) {
+                    Button {
+                        _ = player.toggleLike(song)
+                    } label: {
+                        Image(systemName: player.likeStatus(of: song) == .like ? "star.fill" : "star")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.like)
+                    .accessibilityIdentifier("nowPlaying.stageLike")
+                    Button {
+                        model.sheet = .songActions
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.more)
+                    .accessibilityIdentifier("nowPlaying.stageMore")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.like)
-                Button {
-                    model.sheet = .songActions
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.more)
+                .padding(.bottom, 2)
             }
             PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion,
                                badge: PlayerQuality.badge(player: player, app: app),
@@ -272,12 +351,23 @@ private struct StagePicture: View {
     let player: AVPlayer
     var inset: CGFloat = 0
     var rounded = false
+    /// The wide stage has the picture for itself, so it fills the window instead of standing
+    /// letterboxed between two black bars; the queue state keeps the release card.
+    var fill = false
 
     var body: some View {
         GeometryReader { geo in
             let frame = Self.frame(in: CGSize(width: max(0, geo.size.width - inset * 2),
                                               height: max(0, geo.size.height - inset * 2)))
-            if rounded {
+            if fill {
+                ZStack {
+                    Color.black
+                    VideoSurface(player: player, fill: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            } else if rounded {
                 VideoSurface(player: player)
                     .frame(width: frame.width, height: frame.height)
                     .background(Color.black)

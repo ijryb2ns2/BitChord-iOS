@@ -212,15 +212,21 @@ final class VideoDeck {
 /// The layer-backed view the deck's player draws into.
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
+    /// Letterboxed by default; the wide stage fills its window instead, so the picture reaches
+    /// every edge rather than standing between two black bars.
+    var fill = false
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
         view.playerLayer.player = player
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         return view
     }
 
     func updateUIView(_ uiView: PlayerLayerView, context: Context) {
         if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+        let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+        if uiView.playerLayer.videoGravity != gravity { uiView.playerLayer.videoGravity = gravity }
     }
 }
 
