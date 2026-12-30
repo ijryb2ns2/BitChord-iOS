@@ -1,3 +1,4 @@
+import AVFoundation
 import BitChordCore
 import Canvas
 import ListenTogether
@@ -288,6 +289,7 @@ private struct PortraitPlayer: View {
             backdrop(main: main, seam: hero ? bannerHeight : 0)
                 .dockFade()
             if hero, bannerHeight > 0 {
+                let heroVideo: AVPlayer? = heroVideoForCurrentTrack()
                 PlayerHeroBanner(
                     image: artworkImage,
                     canvas: main ? model.canvas.canvas : nil,
@@ -297,8 +299,7 @@ private struct PortraitPlayer: View {
                     onCanvasFrame: canvasFrameHandler(main: main),
                     // A video track shows the picture in place of the cover; the still underneath
                     // stays as the fallback while the ladder is still being fetched.
-                    videoPlayer: (player.currentSong?.isVideo == true || player.currentSong?.isVideoOrigin == true)
-                        && model.videoDeck.isShowing ? model.videoDeck.player : nil
+                    videoPlayer: heroVideo
                 )                .docked(
                     open: CGRect(x: 0, y: 0, width: size.width, height: bannerHeight),
                     shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true)
@@ -743,6 +744,16 @@ private struct PortraitPlayer: View {
     }
 
     /// Frames off a playing clip re-tint the mesh, while the mesh is what's on screen.
+    /// The video the hero should draw, when the deck is playing one for this track. Read out here
+    /// rather than inline: the banner's initialiser already carries a dozen arguments, and a
+    /// three-term ternary inside it pushed the type-checker past its limit.
+    private func heroVideoForCurrentTrack() -> AVPlayer? {
+        guard let song = player.currentSong, song.isVideo || song.isVideoOrigin, app.videoDeck.isShowing else {
+            return nil
+        }
+        return app.videoDeck.player
+    }
+
     private func canvasFrameHandler(main: Bool) -> ((ArtworkPixels) -> Void)? {
         guard main, !settings.legacyMeshGradient else { return nil }
         let mesh = model.mesh

@@ -173,8 +173,8 @@ struct LandscapePlayer: View {
                     // A video track puts the picture in the sleeve's slot rather than beside it: the
                     // 16:9 strip is the landscape layout's whole left column, and a cover next to a
                     // video of the same song reads as two songs.
-                    if (song.isVideo || song.isVideoOrigin), model.videoDeck.isShowing {
-                        VideoSurface(player: model.videoDeck.player)
+                    if (song.isVideo || song.isVideoOrigin), app.videoDeck.isShowing {
+                        VideoSurface(player: app.videoDeck.player)
                             .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: false))
                             .allowsHitTesting(false)
                     } else {

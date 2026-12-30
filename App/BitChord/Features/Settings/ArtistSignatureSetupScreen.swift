@@ -17,6 +17,7 @@ struct ArtistSignatureSetupScreen: View {
     private var valid: Bool { ArtistSignatureClient.isValid(settings.artistSignatureBaseURL) }
 
     var body: some View {
+        @Bindable var settings = settings
         Form {
             Section {
                 Toggle("Use a signature service", isOn: $settings.artistSignatureEnabled)

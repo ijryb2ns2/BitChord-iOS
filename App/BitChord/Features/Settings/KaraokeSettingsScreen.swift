@@ -20,7 +20,7 @@ struct KaraokeSettingsScreen: View {
                     Text("Vocal model")
                     Spacer()
                     Text(modelInstalled ? "Installed" : "Not downloaded")
-                        .foregroundStyle(modelInstalled ? .secondary : .orange)
+                        .foregroundStyle(modelInstalled ? Color.secondary : Color.orange)
                 }
                 if modelInstalled {
                     Text("open-unmix's vocals graph, 9 MB. It runs entirely on this device.")

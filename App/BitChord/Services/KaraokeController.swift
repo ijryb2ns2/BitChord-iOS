@@ -13,6 +13,7 @@
 //
 
 import Automix
+import BitChordCore
 import Foundation
 import Observation
 import StreamResolution
