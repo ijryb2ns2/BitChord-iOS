@@ -57,7 +57,7 @@ enum SettingsRowID: String, CaseIterable, Hashable {
     // Storage
     case songCacheLimit, clearSongCache, clearImageCache
     // Your data
-    case replay, workOutGenres, exportData, importData
+    case replay, workOutGenres, exportData, importData, backup
     // Miscellaneous
     case playNextOnSwipe, dontRepeatSongs, hideVolumeBar, showQueueHistory, hideSongStatus
     // Language
@@ -192,6 +192,7 @@ enum SettingsCatalog {
                 row(.workOutGenres, L10n.workOutGenres, "genre", "replay"),
                 row(.exportData, L10n.exportData, "backup"),
                 row(.importData, L10n.importData, "backup", "restore"),
+                row(.backup, "Backup", "playlists", "icloud", "drive", "export", "save"),
             ]),
             SettingsGroupSpec(id: "miscellaneous", header: L10n.miscellaneous, rows: [
                 row(.playNextOnSwipe, L10n.playNextOnSwipe, "swipe", "queue"),

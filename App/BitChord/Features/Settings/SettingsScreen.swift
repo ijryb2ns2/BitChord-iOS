@@ -33,6 +33,7 @@ struct SettingsScreen: View {
     @State private var openingArtistSignature = false
     @State private var openingKaraoke = false
     @State private var openingMixStyle = false
+    @State private var openingBackup = false
     // What the last export or import did, shown on the row that did it rather than as a toast: a
     // backup is the one action here whose outcome nobody can check by looking at the app
     // afterwards. Held per direction, or an import's result reports itself under "Export".
@@ -103,6 +104,7 @@ struct SettingsScreen: View {
         .navigationDestination(isPresented: $openingArtistSignature) { ArtistSignatureSetupScreen() }
         .navigationDestination(isPresented: $openingKaraoke) { KaraokeSettingsScreen() }
         .navigationDestination(isPresented: $openingMixStyle) { AutomixMixStyleScreen() }
+        .navigationDestination(isPresented: $openingBackup) { PlaylistsBackupScreen() }
         .task {
             for await status in app.network.statusUpdates() {
                 metered = status.isMetered
@@ -277,6 +279,11 @@ struct SettingsScreen: View {
                         subtitle: "Separated instrumentals kept on this device",
                         value: ByteCountFormatter.string(fromByteCount: KaraokeStore.bytesOnDisk(), countStyle: .file)) {
                 openingKaraoke = true
+            }
+        case .backup:
+            SettingsRow(symbol: "externaldrive", title: "Backup",
+                        subtitle: "Playlists kept on this device, saved out as a file") {
+                openingBackup = true
             }
         case .skipSilence:
             // Android explains that silence skipping does nothing on its float output branch; on
