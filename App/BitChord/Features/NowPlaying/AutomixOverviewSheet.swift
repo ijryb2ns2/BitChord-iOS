@@ -63,8 +63,16 @@ struct AutomixOverviewSheet: View {
         .presentationBackground { Color(white: 0.07) }
         .presentationDragIndicator(.visible)
         .task(id: videoId) {
-            overview = AutomixOverviewFile.load(videoId: videoId)
-            loaded = true
+            // Kept live while the sheet is up: an entry refines from a head-only pass to a full one,
+            // and the pair's other deck lands on its own schedule, so the panel re-measures rather
+            // than freezing on whatever was on disk when it opened.
+            while !Task.isCancelled {
+                let fresh = AutomixOverviewFile.load(videoId: videoId)
+                overview = fresh
+                loaded = true
+                let pending = fresh == nil || fresh?.provisional == true
+                try? await Task.sleep(for: .seconds(pending ? 4 : 15))
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet.automixOverview")

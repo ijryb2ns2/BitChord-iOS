@@ -122,6 +122,7 @@ struct PlayerScrubberView: View {
     var badge: PlaybackQualityBadge?
 
     @Environment(PlayerController.self) private var player
+    @State private var showingMixView = false
 
     private var networkRetryAt: Date? {
         player.currentSong.flatMap { player.sources.networkWait.waiting[$0.videoId] }
@@ -187,7 +188,18 @@ struct PlayerScrubberView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                 } else if mixing {
-                    MixingChip()
+                    // Tapping the label opens the pair's mix view, as tapping "Mixing" does on Android.
+                    Button {
+                        showingMixView = true
+                    } label: {
+                        MixingChip()
+                    }
+                    .buttonStyle(.plain)
+                    .sheet(isPresented: $showingMixView) {
+                        if let song = player.currentSong {
+                            AutomixOverviewSheet(videoId: song.videoId, title: song.title)
+                        }
+                    }
                 } else if let badge {
                     PlayerQualityBadgeView(badge: badge)
                         .padding(.horizontal, 44)
