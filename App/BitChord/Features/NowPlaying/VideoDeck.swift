@@ -105,7 +105,7 @@ final class VideoDeck {
             // overload the surrounding `async` makes Swift pick.
             player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
                         toleranceBefore: .zero, toleranceAfter: .zero,
-                        completionHandler: nil)
+                        completionHandler: { _ in })
         }
     }
 
