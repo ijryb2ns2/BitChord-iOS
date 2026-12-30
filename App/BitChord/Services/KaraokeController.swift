@@ -35,6 +35,10 @@ final class KaraokeController {
     }
 
     private(set) var phase: Phase = .off
+    /// Which half of the wait the bar is in: the track's audio is still arriving, or the model is
+    /// running. Progress alone could not say, so "12%" read as a download of something unknown.
+    enum Stage: Equatable { case download, separate }
+    private(set) var stage: Stage = .download
     /// The track the instrumental belongs to. Nil whenever ``phase`` is ``off``.
     private(set) var activeVideoId: String?
     /// What went wrong, in the words the error gave: the menu says only "Failed", this is what
@@ -88,29 +92,47 @@ final class KaraokeController {
         }
 
         phase = .preparing(progress: 0)
+        stage = .download
         job = Task { [weak self] in
             guard let self else { return }
             do {
-                let stream = try await resolver.resolve(song.videoId)
-                let headers = await resolver.mediaHeaders(for: stream.url)
-                // The model reads a whole track, so the copy has to be whole: a ranged read would
-                // hand it a fragment and the mask would run out halfway through the song.
-                let fetcher = AutomixRemoteAudioFetcher(headers: headers)
                 // The copy is the silent half of the wait, and the longest one: a whole track over
                 // the network. It owns the bar's first fifth, the model the rest, so a slow download
                 // reads as 12% rather than as a pass that has not started.
-                let local = try await fetcher.localCopy(of: stream.url) { fraction in
-                    Task { @MainActor [weak self] in
-                        guard case .preparing = self?.phase else { return }
-                        self?.phase = .preparing(progress: min(0.2, max(0, fraction) * 0.2))
+                func copy() async throws -> URL {
+                    let stream = try await resolver.resolve(song.videoId)
+                    let headers = await resolver.mediaHeaders(for: stream.url)
+                    // The model reads a whole track, so the copy has to be whole: a ranged read
+                    // would hand it a fragment and the mask would run out halfway through the song.
+                    var fetcher = AutomixRemoteAudioFetcher(headers: headers)
+                    // YouTube's fragmented AAC reports twice its real length unless the `moov`
+                    // durations are zeroed, which doubled both the decode and the separation — the
+                    // long wait, and the tail that had no model output left for it.
+                    fetcher.patchHead = { data in _ = YouTubeMP4InitSegment.patchDurations(in: &data) }
+                    return try await fetcher.localCopy(of: stream.url) { fraction in
+                        Task { @MainActor [weak self] in
+                            guard case .preparing = self?.phase else { return }
+                            self?.stage = .download
+                            self?.phase = .preparing(progress: min(0.2, max(0, fraction) * 0.20))
+                        }
                     }
                 }
+                // A copy that dies on an expiring media URL is asked for once more, freshly
+                // resolved: the second request is a different signed URL, not the same failed one.
+                var local: URL
+                do { local = try await copy() } catch {
+                    if error is CancellationError { throw error }
+                    Self.logger.w("Karaoke: retrying the audio copy after \(error.localizedDescription, privacy: .public)")
+                    local = try await copy()
+                }
                 defer { try? FileManager.default.removeItem(at: local) }
+                self.stage = .separate
 
                 Self.logger.info("Karaoke: separating \(song.videoId, privacy: .public) from \(local.lastPathComponent, privacy: .public)")
                 let stem = try await self.separator.separate(videoId: song.videoId, audio: local) { value in
                     Task { @MainActor [weak self] in
                         guard case .preparing = self?.phase else { return }
+                        self?.stage = .separate
                         self?.phase = .preparing(progress: 0.2 + 0.8 * min(1, max(0, value)))
                     }
                 }
@@ -122,14 +144,38 @@ final class KaraokeController {
                 self.activeVideoId = nil
             } catch {
                 Self.logger.error("Karaoke failed: \(error.localizedDescription, privacy: .public)")
-                self.phase = .failed(error.localizedDescription)
-                self.failureDetail = error.localizedDescription
+                let message = self.explain(error)
+                self.phase = .failed(message)
+                self.failureDetail = "\(self.stage == .download ? "Downloading the audio" : "Separating"): \(message) — \(error.localizedDescription)"
                 // Said once, above the mini player: the menu's row only has room for "Failed".
-                player.notice = QueueNotice(message: "Karaoke failed: \(error.localizedDescription)", symbol: nil)
+                player.notice = QueueNotice(message: "Karaoke: \(message)", symbol: nil)
                 self.activeVideoId = nil
             }
             self.job = nil
         }
+    }
+
+    /// Why the pass stopped, in words a listener can act on: the model missing is a setting, a
+    /// copy that never arrived is the network, and a rate or decode refusal is the track itself.
+    private func explain(_ error: Error) -> String {
+        if let karaoke = error as? KaraokeError {
+            switch karaoke {
+            case .missingModel:
+                return "The vocal model isn't downloaded (Settings → Analysis models)"
+            case .undecodable:
+                return "The track's audio couldn't be read"
+            case .unsupportedSampleRate(let rate):
+                return "This track's rate (\(Int(rate)) Hz) isn't one the model runs at"
+            case .modelUnavailable:
+                return "The vocal model couldn't run on this track"
+            case .writeFailed:
+                return "The instrumental couldn't be written to disk"
+            case .cancelled:
+                return "The pass was cancelled"
+            }
+        }
+        if error is URLError { return "The audio copy didn't download" }
+        return error.localizedDescription
     }
 
     func stop() {

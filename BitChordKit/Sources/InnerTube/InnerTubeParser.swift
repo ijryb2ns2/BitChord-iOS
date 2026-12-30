@@ -922,13 +922,22 @@ public enum InnerTubeParser {
         // The header carries the same node under `description`, and some responses put the text
         // straight on it (`{"description": {"runs": …}}` or a plain string) instead.
         for name in headerRenderers + ["musicImmersiveHeaderRenderer"] {
-            guard let header = collectRenderers(root, name).first else { continue }
-            let description = header.o("description")
-            let texts: [String?] = [description.runs(), description.o("description").runs(),
-                                    description.s("description"), description.o("description").s("description")]
-            for text in texts {
-                guard let text, !text.isBlankText else { continue }
-                return text
+            // Every header, not the first one: an album page can render the release's header twice
+            // (once in the tab, once in a shelf), and the first copy is not always the one carrying
+            // the blurb. Reading only it is how most albums ended up with no description.
+            for header in collectRenderers(root, name) {
+                let description = header.o("description")
+                let texts: [String?] = [description.runs(), description.o("description").runs(),
+                                        description.o("description").o("description").runs(),
+                                        description.s("description"),
+                                        description.o("description").s("description"),
+                                        description.s("text"),
+                                        description.s("simpleText"),
+                                        description.o("description").s("simpleText")]
+                for text in texts {
+                    guard let text, !text.isBlankText else { continue }
+                    return text
+                }
             }
         }
         return nil
@@ -990,35 +999,76 @@ public enum InnerTubeParser {
         var order: [String] = []
         var byId: [String: Song] = [:]
         for renderer in collectRenderers(root, "playlistPanelVideoRenderer") {
-            guard let videoId = renderer.s("videoId") else { continue }
-            let title = renderer.o("title").runs()
-            if title.isBlankText { continue }
-            // The byline packs artist, views and likes into one run list; only the leading runs
-            // before the first bullet are the credit.
-            let bylineRuns = renderer.o("longBylineText").a("runs") ?? []
-            let byline = bylineRuns.map { $0.s("text") ?? "" }
-            let artist = byline.prefix { !$0.contains("•") }.joined().trimmedText
-            // Those same runs link out to the artist and album pages, which is how a track started
-            // from the queue knows where it came from.
-            let credits = creditsOf(bylineRuns)
-            let length = renderer.o("lengthText").runs()
-            let song = Song(
-                videoId: videoId,
-                title: title,
-                artist: artist,
-                thumbnailUrl: renderer.o("thumbnail").a("thumbnails").bestThumbnail(),
-                durationText: length.isBlankText ? nil : length,
-                artistId: credits.artistId,
-                albumId: credits.albumId,
-                albumName: credits.albumName,
-                // A catalogue track is credited "Artist • Album • Year"; the matching music video is
-                // "Artist • 417M views • 2.4M likes".
-                isVideo: byline.contains { $0.range(of: "views", options: .caseInsensitive) != nil },
-                isExplicit: hasExplicitBadge(renderer)
-            )
-            if byId.updateValue(song, forKey: videoId) == nil { order.append(videoId) }
+            guard let song = panelSong(renderer) else { continue }
+            if byId.updateValue(song, forKey: song.videoId) == nil { order.append(song.videoId) }
         }
         return order.compactMap { byId[$0] }
+    }
+
+    /// One watch-queue row as a track. A catalogue song is credited "Artist • Album • Year", its
+    /// music video "Artist • 417M views • 2.4M likes": the byline says which cut this is, and its
+    /// linked runs name the artist and album pages the row came from.
+    static func panelSong(_ renderer: InnerTubeJSON) -> Song? {
+        guard let videoId = renderer.s("videoId") else { return nil }
+        let title = renderer.o("title").runs()
+        if title.isBlankText { return nil }
+        let bylineRuns = renderer.o("longBylineText").a("runs") ?? []
+        let byline = bylineRuns.map { $0.s("text") ?? "" }
+        let artist = byline.prefix { !$0.contains("•") }.joined().trimmedText
+        let credits = creditsOf(bylineRuns)
+        let length = renderer.o("lengthText").runs()
+        return Song(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            thumbnailUrl: renderer.o("thumbnail").a("thumbnails").bestThumbnail(),
+            durationText: length.isBlankText ? nil : length,
+            artistId: credits.artistId,
+            albumId: credits.albumId,
+            albumName: credits.albumName,
+            isVideo: panelRowIsVideo(renderer),
+            isExplicit: hasExplicitBadge(renderer)
+        )
+    }
+
+    /// Whether a queue row is the music video rather than the catalogue song. YouTube states it
+    /// (`musicVideoType`) on most rows; where it does not, the byline's view count is the tell.
+    static func panelRowIsVideo(_ renderer: InnerTubeJSON) -> Bool {
+        if let type = renderer.findString("musicVideoType") {
+            return type != "MUSIC_VIDEO_TYPE_ATV"
+        }
+        let byline = renderer.o("longBylineText").a("runs") ?? []
+        return byline.contains { ($0.s("text") ?? "").range(of: "views", options: .caseInsensitive) != nil }
+    }
+
+    /// YouTube's own Song/Video switch for `videoId`, as the watch queue states it.
+    ///
+    /// The queue wraps the two cuts of one recording in a `playlistPanelVideoWrapperRenderer`: the
+    /// row that was asked about as the primary, the other cut as a counterpart. That pair is the
+    /// official answer to "which video is this song" — the one the phone and the desktop take
+    /// before they ever search — so the switch lands on the label's own upload in one request,
+    /// instead of guessing from search results.
+    static func parseVersionPair(_ root: InnerTubeJSON, videoId: String) -> (isVideo: Bool, other: Song?)? {
+        for wrapper in collectRenderers(root, "playlistPanelVideoWrapperRenderer") {
+            guard let primary = wrapper.o("primaryRenderer").o("playlistPanelVideoRenderer"),
+                  let primaryId = primary.s("videoId") else { continue }
+            let counterparts = wrapper.a("counterpart") ?? []
+            let counterpartRows = counterparts.compactMap {
+                $0.o("counterpartRenderer").o("playlistPanelVideoRenderer")
+            }
+            if primaryId == videoId {
+                if let other = counterpartRows.first.flatMap(panelSong) {
+                    return (isVideo: panelRowIsVideo(primary), other: other)
+                }
+            } else if counterpartRows.contains(where: { $0.s("videoId") == videoId }),
+                      let selfRow = counterpartRows.first(where: { $0.s("videoId") == videoId }) {
+                return (isVideo: panelRowIsVideo(selfRow), other: panelSong(primary))
+            }
+        }
+        if let own = collectRenderers(root, "playlistPanelVideoRenderer").first(where: { $0.s("videoId") == videoId }) {
+            return (isVideo: panelRowIsVideo(own), other: nil)
+        }
+        return nil
     }
 
     /// The account's own state for one track, read off the watch queue's row menu: the thumbs rating,

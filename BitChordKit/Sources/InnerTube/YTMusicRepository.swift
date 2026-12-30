@@ -290,6 +290,13 @@ public final class YTMusicRepository: Sendable {
     public func resolveAudio(for song: Song, using matcher: some SongVersionMatching) async -> Song {
         guard song.isVideo else { return song }
         if let cached = await caches.audioVersion(song.videoId) { return cached }
+        // YouTube's own pair first, as the phone and the desktop do: the watch queue names the
+        // catalogue cut of a video, which needs no search and cannot land on a re-upload.
+        if let pair = await versionPair(for: song), let other = pair.other, pair.isVideo, !other.isVideo {
+            DebugLog.d(Self.log, "audio switch: '\(song.title)' -> paired '\(other.title)'")
+            await caches.storeAudioVersion(other, for: song.videoId)
+            return other
+        }
         // A search that throws is not an answer, so its empty list must not become the remembered
         // miss either: an offline moment would otherwise keep every video in the lookahead as its
         // own audio for the rest of the session. A song with no usable title asks nothing, and is
@@ -325,6 +332,12 @@ public final class YTMusicRepository: Sendable {
         return song
     }
 
+    /// YouTube's own Song/Video pair for `song`, read off its watch queue.
+    private func versionPair(for song: Song) async -> (isVideo: Bool, other: Song?)? {
+        guard !song.videoId.isEmpty, let root = try? await client.next(videoId: song.videoId) else { return nil }
+        return InnerTubeParser.parseVersionPair(root, videoId: song.videoId)
+    }
+
     /// The inverse of ``resolveAudio(for:using:)``: the music video of a catalogue track, or nil when
     /// there isn't one (remembered, unless the search itself failed).
     /// Video uploads that carry the song rather than being the music video: lyric sheets, static
@@ -353,6 +366,14 @@ public final class YTMusicRepository: Sendable {
     public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
         guard !song.isVideo else { return nil }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
+        // YouTube pairs the cuts itself, and the watch queue names that pair: one request, the
+        // label's own upload, and no guessing. The search below is only for songs YouTube pairs
+        // with nothing.
+        if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo {
+            DebugLog.d(Self.log, "video switch: '\(song.title)' -> paired '\(other.title)'")
+            await caches.storeVideoVersion(other, for: song.videoId)
+            return other
+        }
         // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
         // query and every query actually answered.
         var queries = matcher.searchQueries(for: song)

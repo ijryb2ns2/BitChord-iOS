@@ -229,7 +229,11 @@ struct SongActionsSheet: View {
     private var karaokeValue: String {
         switch model.karaoke.phase {
         case .off: return "Off"
-        case .preparing(let progress): return "\(Int(progress * 100))%"
+        case .preparing(let progress):
+            // The bar covers a download then a separation; naming which one it is answers "is it
+            // downloading something?" without opening the settings page.
+            let percent = Int(progress * 100)
+            return model.karaoke.stage == .download ? "Downloading \(percent)%" : "Separating \(percent)%"
         case .on: return "On"
         case .failed: return "Failed"
         }

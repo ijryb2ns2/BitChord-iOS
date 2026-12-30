@@ -42,7 +42,12 @@ struct NowPlayingScreen: View {
                         // A video track gets the PC's stage in a landscape window: the picture keeps
                         // the width and the panel takes a column beside it. Audio keeps the older
                         // two-column layout, which was drawn for a sleeve and has no picture to lose.
-                        if (song.isVideo || song.isVideoOrigin), app.videoDeck.isShowing {
+                        // The stage is chosen by what the track is, not by whether its frames have
+                        // arrived: keyed to the deck, every switch between a video and a song
+                        // swapped the whole player out, which closed the lyrics and opened them
+                        // again. A video whose picture is still loading keeps the stage and shows
+                        // its artwork until the frames land.
+                        if song.isVideo || song.isVideoOrigin {
                             VideoStagePlayer(song: song, model: model, size: proxy.size)
                                 .safeAreaPadding(proxy.safeAreaInsets)
                         } else {

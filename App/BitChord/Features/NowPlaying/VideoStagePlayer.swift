@@ -55,7 +55,7 @@ struct VideoStagePlayer: View {
             Color.black.ignoresSafeArea()
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                 .ignoresSafeArea()
-                .opacity(pane == .queue ? 1 : 0)
+                .opacity(pane == .queue || !app.videoDeck.isShowing ? 1 : 0)
             HStack(spacing: 0) {
                 pictureColumn
                     .frame(width: max(0, size.width - panelWidth))
@@ -82,7 +82,9 @@ struct VideoStagePlayer: View {
         // The queue state draws the picture as the release card it is: rounded, inset, standing on
         // the backdrop, with the list beside it taking the rest.
         StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
-                     rounded: pane == .queue, fill: pane != .queue)
+                     rounded: pane == .queue,
+                     fill: pane != .queue && app.videoDeck.isShowing,
+                     waiting: pane != .queue && !app.videoDeck.isShowing)
             .overlay {
                 // Only the bare picture takes the tap that brings the chrome back: as an overlay
                 // between the picture and its controls, it never sits in front of a button.
@@ -354,12 +356,18 @@ private struct StagePicture: View {
     /// The wide stage has the picture for itself, so it fills the window instead of standing
     /// letterboxed between two black bars; the queue state keeps the release card.
     var fill = false
+    /// No picture yet: the stage keeps its place and lets the artwork behind show through, rather
+    /// than opening on a black rectangle for the second or two the stream takes.
+    var waiting = false
 
     var body: some View {
         GeometryReader { geo in
             let frame = Self.frame(in: CGSize(width: max(0, geo.size.width - inset * 2),
                                               height: max(0, geo.size.height - inset * 2)))
-            if fill {
+            if waiting {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if fill {
                 ZStack {
                     Color.black
                     VideoSurface(player: player, fill: true)
