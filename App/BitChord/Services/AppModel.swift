@@ -356,6 +356,7 @@ final class AppModel {
                 budget: { budget.value }
             )
         }
+        automix.mixStyle = { MixStyleID(id: settings.automixMixStyle) }
 
         versionAlignment = VersionAlignmentService(
             aligner: VersionAlignmentService.makeAligner(renditions: renditions, session: BitChordHTTP.session),

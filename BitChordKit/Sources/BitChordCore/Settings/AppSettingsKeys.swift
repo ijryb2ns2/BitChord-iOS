@@ -18,6 +18,7 @@ extension AppSettings {
         case crossfadeSeconds = "crossfade_seconds"
         case smartFadeEnabled = "smart_fade_enabled"
         case automixPerformanceMode = "automix_performance_mode"
+        case automixMixStyle = "automix_mix_style"
         case skipSilence = "skip_silence"
         case artistVideos = "artist_videos"
         case artistSignatureEnabled = "artist_signature_enabled"

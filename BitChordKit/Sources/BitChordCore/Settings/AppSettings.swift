@@ -117,6 +117,12 @@ public final class AppSettings {
         didSet { write(.smartFadeEnabled, smartFadeEnabled) }
     }
 
+    /// Which of Automix's ten mix styles to use. Empty (or `"auto"`) lets the planner pick the one
+    /// the pair's evidence supports; naming one overrides that choice but not the timing.
+    public var automixMixStyle: String = "auto" {
+        didSet { write(.automixMixStyle, automixMixStyle) }
+    }
+
     /// CPU budget for Automix's beat and vocal analysis.
     public var automixPerformanceMode: AutomixPerformanceMode = .balanced {
         didSet { write(.automixPerformanceMode, automixPerformanceMode.rawValue) }
@@ -921,6 +927,7 @@ public final class AppSettings {
         crossfadeSeconds = readInt(.crossfadeSeconds, default: 0)
         smartFadeEnabled = readBool(.smartFadeEnabled, default: false)
         automixPerformanceMode = readEnum(.automixPerformanceMode, default: .balanced)
+        automixMixStyle = readString(.automixMixStyle) ?? "auto"
         skipSilence = readBool(.skipSilence, default: false)
         artistVideos = readBool(.artistVideos, default: true)
         artistSignatureEnabled = readBool(.artistSignatureEnabled, default: false)

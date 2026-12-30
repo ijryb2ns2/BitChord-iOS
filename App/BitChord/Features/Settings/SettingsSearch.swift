@@ -48,8 +48,8 @@ enum SettingsRowID: String, CaseIterable, Hashable {
     // Downloads
     case downloadQuality, downloadWifiOnly
     // Playback
-    case preferMusicOnly, loudnessNormalization, crossfade, automix, automixPerformance, analysisModels, karaoke,
-         skipSilence, spatialAudio, equalizer
+    case preferMusicOnly, loudnessNormalization, crossfade, automix, automixPerformance, automixMixStyle,
+         analysisModels, karaoke, skipSilence, spatialAudio, equalizer
     // Appearance
     case theme, reduceAnimation, reduceDynamicBlur, fullScreenCoverArt, legacyMeshGradient,
          animatedCoverArt, animatedCoverCellular, artistVideos, artistSignature, spotifyCanvas, syncedLyrics, lyricsBlur,
@@ -127,6 +127,7 @@ enum SettingsCatalog {
             row(.automixPerformance, L10n.automixPerformance, "cpu", "battery"),
             // The graphs both rows above need are fetched, not shipped: searching "onnx", "vocals"
             // or "download" should land here rather than nowhere.
+            row(.automixMixStyle, "Mix style", "transition", "crossfade", "echo", "styles", sub: true),
             row(.analysisModels, "Analysis models", "model", "download", "onnx", "vocals", "beats", sub: true),
             row(.karaoke, "Karaoke", "instrumental", "separate", "stem", "vocal", sub: true),
             row(.skipSilence, L10n.skipSilence, "silence"),

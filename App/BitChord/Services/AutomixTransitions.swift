@@ -48,6 +48,10 @@ final class AutomixTransitionPlanner: TransitionPlanning {
     /// True while nothing should be measured (a Listen Together party, Automix off).
     @ObservationIgnored private let isStopped: @MainActor () -> Bool
 
+    /// The listener's chosen mix style, read per transition: naming one replaces the planner's own
+    /// pick of shape but not its timing. Nil/`auto` leaves the planner entirely in charge.
+    @ObservationIgnored var mixStyle: (@MainActor () -> MixStyleID?)?
+
     /// The pair the engine last asked about, published only when it changes.
     private(set) var pairStatus: AutomixPairStatus?
     @ObservationIgnored private var lastVerdict = ""
@@ -100,7 +104,8 @@ final class AutomixTransitionPlanner: TransitionPlanning {
             reason: plan.reason, style: plan.transitionStyle, isRealMix: plan.isRealMix
         ))
         log(plan, from: outgoing.videoId, to: incoming.videoId, current: current, next: next)
-        return Self.spec(for: plan, currentState: currentState, nextState: nextState)
+        let chosen = mixStyle.flatMap { $0().map(MixStyles.style) }
+        return Self.spec(for: plan, currentState: currentState, nextState: nextState, style: chosen)
     }
 
     /// The engine's spec for an Automix plan, or nil for "no transition here" (blocked: a speech or
@@ -109,9 +114,25 @@ final class AutomixTransitionPlanner: TransitionPlanning {
     /// The scrubber marker waits for the outgoing track's whole-track pass (a head-only result has
     /// no mix-out anchors, so the window would slide once it lands) but only for the incoming
     /// track's head — its tempo and cue are exactly what a head pass measures.
-    static func spec(for plan: TransitionPlan, currentState: AutomixAnalysisState, nextState: AutomixAnalysisState) -> TransitionSpec? {
+    static func spec(
+        for plan: TransitionPlan,
+        currentState: AutomixAnalysisState,
+        nextState: AutomixAnalysisState,
+        style: MixStyle? = nil
+    ) -> TransitionSpec? {
         guard !plan.blocked, plan.fadeSeconds > 0 else { return nil }
         let markable = plan.markerVisible && currentState == .analysed && (nextState == .analysed || nextState == .refining)
+        if let style {
+            // A named style: the planner's window, that style's shape.
+            return MixStylePlan.transition(
+                style: style,
+                startTime: plan.transitionStart,
+                overlap: plan.fadeSeconds,
+                incomingCueTime: plan.incomingCueTime,
+                incomingRate: plan.incomingPlaybackRate,
+                markerVisible: markable
+            )
+        }
         return TransitionSpec(
             startTime: plan.transitionStart,
             overlap: plan.fadeSeconds,
