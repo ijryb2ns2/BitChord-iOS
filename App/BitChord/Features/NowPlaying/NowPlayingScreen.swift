@@ -39,8 +39,16 @@ struct NowPlayingScreen: View {
             ZStack {
                 if let song = player.currentSong {
                     if NowPlayingLayout.isLandscape(proxy.size) {
-                        LandscapePlayer(song: song, model: model, size: proxy.size)
-                            .safeAreaPadding(proxy.safeAreaInsets)
+                        // A video track gets the PC's stage in a landscape window: the picture keeps
+                        // the width and the panel takes a column beside it. Audio keeps the older
+                        // two-column layout, which was drawn for a sleeve and has no picture to lose.
+                        if song.isVideo || song.isVideoOrigin {
+                            VideoStagePlayer(song: song, model: model, size: proxy.size)
+                                .safeAreaPadding(proxy.safeAreaInsets)
+                        } else {
+                            LandscapePlayer(song: song, model: model, size: proxy.size)
+                                .safeAreaPadding(proxy.safeAreaInsets)
+                        }
                     } else {
                         PortraitPlayer(song: song, model: model, size: proxy.size, insets: proxy.safeAreaInsets)
                     }

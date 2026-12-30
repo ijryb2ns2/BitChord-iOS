@@ -1,0 +1,269 @@
+import AVFoundation
+import BitChordCore
+import SwiftUI
+
+/// A video track in a landscape window, drawn the way the PC player draws it: the picture keeps the
+/// stage and the panel takes a column beside it, instead of the panel replacing the picture.
+///
+/// The three states are the same stage with a different column: the lyrics take about a fifth of the
+/// window, the queue about half, and with neither the picture has the whole width. The quality chip
+/// stays in the corner in all three, because the reason to change the rung (a metered connection, a
+/// picture that stutters) does not depend on which panel is up.
+struct VideoStagePlayer: View {
+    let song: Song
+    let model: NowPlayingModel
+    let size: CGSize
+
+    @Environment(PlayerController.self) private var player
+    @Environment(AppRouter.self) private var router
+    @Environment(AppModel.self) private var app
+
+    /// The video alone, chrome and column away. Toggled by the corner button, the way the PC's
+    /// expand control behaves; any tap brings it back.
+    @State private var immersive = false
+
+    private var pane: PlayerPane { model.panes.pane }
+    private var compact: Bool { size.height < NowPlayingLayout.landscapeCompactHeight }
+
+    /// The column the panel takes. The PC gives the lyrics roughly a fifth of the window and the
+    /// queue half of it, and keeps what is left to the picture.
+    private var panelWidth: CGFloat {
+        guard !immersive else { return 0 }
+        switch pane {
+        case .main: return 0
+        case .lyrics: return min(440, max(320, size.width * 0.22))
+        case .queue: return min(size.width * 0.52, 720)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
+                .ignoresSafeArea()
+            HStack(spacing: 0) {
+                pictureColumn
+                    .frame(width: max(0, size.width - panelWidth))
+                panelColumn
+                    .frame(width: panelWidth)
+                    .clipped()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            chrome
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .gesture(
+            DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                .onEnded { value in
+                    if value.translation.height > 120, abs(value.translation.width) < value.translation.height {
+                        router.nowPlaying.close(velocity: value.velocity.height)
+                    }
+                }
+        )
+    }
+
+    // MARK: - Picture
+
+    private var pictureColumn: some View {
+        // The queue state draws the picture as the release card it is: rounded, inset, standing on
+        // the backdrop, with the list beside it taking the rest.
+        StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
+                     rounded: pane == .queue)
+            .overlay(alignment: .bottom) {
+                if !immersive, pane != .queue {
+                    controls
+                        .padding(.horizontal, compact ? 24 : 40)
+                        .padding(.bottom, compact ? 14 : 28)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { if immersive { withAnimation(.easeInOut(duration: 0.2)) { immersive = false } } }
+            .accessibilityIdentifier("nowPlaying.videoStage")
+    }
+
+    // MARK: - Panel
+
+    @ViewBuilder
+    private var panelColumn: some View {
+        switch pane {
+        case .main:
+            Color.clear
+        case .lyrics:
+            LyricsPanel()
+                .padding(.horizontal, compact ? 18 : 26)
+                .transition(.opacity)
+        case .queue:
+            QueuePanel()
+                .padding(.horizontal, compact ? 18 : 28)
+                .padding(.top, compact ? 8 : 18)
+                .transition(.opacity)
+        }
+    }
+
+    // MARK: - Chrome
+
+    private var chrome: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                Button {
+                    router.nowPlaying.close()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, compact ? 14 : 24)
+                .accessibilityLabel(L10n.close)
+                .accessibilityIdentifier("nowPlaying.close")
+
+                Spacer(minLength: 0)
+
+                if !immersive {
+                    QualityChip(deck: app.videoDeck, song: song, player: player)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { immersive = true }
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(0.45)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Full screen")
+                }
+            }
+            .padding(.top, compact ? 8 : 16)
+            .padding(.trailing, compact ? 14 : 24)
+            Spacer(minLength: 0)
+        }
+        .opacity(immersive ? 0.0 : 1.0)
+    }
+
+    /// The deck over the picture, as the PC lays it out: who is singing on the left of the scrubber,
+    /// the transport under it, shuffle and repeat on the ends of that row.
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(song.title)
+                        .font(.system(size: compact ? 16 : 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if !song.artist.isEmpty {
+                        Text(song.artist)
+                            .font(.system(size: compact ? 12 : 14))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion,
+                               badge: PlayerQuality.badge(player: player, app: app))
+            HStack(spacing: compact ? 18 : 26) {
+                Button { player.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(player.shuffleEnabled ? Color.accentColor : .white.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                PlayerTransport(compact: compact)
+                Spacer(minLength: 0)
+                Button { player.cycleRepeatMode() } label: {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(player.repeatMode == .off ? .white.opacity(0.7) : Color.accentColor)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, compact ? 16 : 22)
+        .padding(.vertical, compact ? 12 : 16)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.black.opacity(0.35))
+        )
+    }
+}
+
+/// The picture, fitted to a 16:9 frame inside whatever the column offers: black bars above and below
+/// rather than a crop, as the PC's deck letterboxes.
+private struct StagePicture: View {
+    let player: AVPlayer
+    var inset: CGFloat = 0
+    var rounded = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let frame = Self.frame(in: CGSize(width: max(0, geo.size.width - inset * 2),
+                                              height: max(0, geo.size.height - inset * 2)))
+            ZStack {
+                Color.black
+                VideoSurface(player: player)
+                    .frame(width: frame.width, height: frame.height)
+                    .clipShape(RoundedRectangle(cornerRadius: rounded ? 14 : 0, style: .continuous))
+                    .shadow(color: rounded ? .black.opacity(0.4) : .clear, radius: rounded ? 18 : 0, y: 10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// A 16:9 box inside `box`, letterboxed on whichever axis is short.
+    static func frame(in box: CGSize) -> CGSize {
+        guard box.width > 0, box.height > 0 else { return .zero }
+        let ratio: CGFloat = 16.0 / 9.0
+        if box.width / box.height > ratio {
+            return CGSize(width: box.height * ratio, height: box.height)
+        }
+        return CGSize(width: box.width, height: box.width / ratio)
+    }
+}
+
+/// The rung the picture is drawn at, in the corner of the stage. The cap is what the deck asks
+/// YouTube for, so a change reloads the stream at the new height.
+private struct QualityChip: View {
+    let deck: VideoDeck
+    let song: Song
+    let player: PlayerController
+
+    private static let rungs = [1080, 720, 480, 360, 240, 144]
+
+    var body: some View {
+        Menu {
+            ForEach(Self.rungs, id: \.self) { height in
+                Button {
+                    Task { @MainActor in await deck.changeQuality(to: height, song: song, following: player) }
+                } label: {
+                    if deck.maxHeight == height {
+                        Label(name(height), systemImage: "checkmark")
+                    } else {
+                        Text(name(height))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(deck.isShowing ? name(deck.videoHeight ?? deck.maxHeight) : "Quality")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(Color.black.opacity(0.45)))
+        }
+        .accessibilityIdentifier("nowPlaying.quality")
+    }
+
+    private func name(_ height: Int) -> String {
+        switch height {
+        case 1080: return "FullHD"
+        case 720: return "HD"
+        default: return "\(height)p"
+        }
+    }
+}

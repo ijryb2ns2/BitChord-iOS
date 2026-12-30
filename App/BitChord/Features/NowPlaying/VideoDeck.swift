@@ -31,8 +31,10 @@ final class VideoDeck {
     /// shrinking this one's frames.
     static let maxHeight = 720
 
-    /// This deck's own ceiling: the player's is 720, the mini bar's is 144.
-    let maxHeight: Int
+    /// This deck's own ceiling: the player's is 720, the mini bar's is 144. Changeable while the
+    /// player is open — the height is baked into the URL YouTube hands out, so a new rung means
+    /// asking again rather than re-filtering what is already loaded.
+    private(set) var maxHeight: Int
 
     init(maxHeight: Int = VideoDeck.maxHeight) {
         self.maxHeight = maxHeight
@@ -85,6 +87,22 @@ final class VideoDeck {
             isShowing = false
             loadedVideoId = nil
             failure = error.localizedDescription
+        }
+    }
+
+    /// Re-resolve the same track at another rung and carry on from the same second. Called from the
+    /// player's quality menu: the stream URL names one height, so the deck re-asks the resolver.
+    func changeQuality(to height: Int, song: Song?, following controller: PlayerController) async {
+        guard height != maxHeight else { return }
+        let at = player.currentTime().seconds
+        maxHeight = height
+        loadedVideoId = nil
+        teardown()
+        guard let song else { return }
+        await track(song, following: controller)
+        if at.isFinite, at > 0 {
+            player.seek(to: CMTime(seconds: at, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
 
