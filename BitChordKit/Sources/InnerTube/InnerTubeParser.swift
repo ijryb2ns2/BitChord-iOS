@@ -361,7 +361,8 @@ public enum InnerTubeParser {
             description: parseDescription(response),
             subscriberCountText: subscriberCount(header),
             monthlyListenerCount: monthlyListeners(header),
-            subscription: subscription(header)
+            subscription: subscription(header),
+            wordmarkUrl: artistWordmark(header)
         )
     }
 
@@ -430,6 +431,18 @@ public enum InnerTubeParser {
         }
         let title = renderer.o("title").runs()
         return title.isBlankText ? nil : title
+    }
+
+    /// The artist's wordmark: the hand-lettered name YouTube draws over the photo. It is a
+    /// separate image from the header picture, transparent, and only the visual header carries it
+    /// on a field of its own.
+    private static func artistWordmark(_ header: InnerTubeJSON?) -> String? {
+        guard let header else { return nil }
+        let visual = header.o("musicVisualHeaderRenderer")
+        let immersive = header.o("musicImmersiveHeaderRenderer")
+        let renderer = (visual.o("foregroundThumbnail") ?? immersive.o("foregroundThumbnail"))
+            .o("musicThumbnailRenderer")
+        return renderer.o("thumbnail").a("thumbnails").bestThumbnail()
     }
 
     /// The artist's own picture, off whichever header shape came back — the immersive header serves

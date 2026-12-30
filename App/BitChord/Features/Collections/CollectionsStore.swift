@@ -591,6 +591,7 @@ final class CollectionsStore {
                 loaded.subscriberCountText = artist.subscriberCountText
                 loaded.monthlyListenerCount = artist.monthlyListenerCount
                 loaded.subscription = artist.subscription
+                loaded.wordmarkUrl = artist.wordmarkUrl
                 loaded.songs = artist.songs.isEmpty ? .error(L10n.noTracksHere) : .success(artist.songs.withArtwork(thumbnail ?? artist.thumbnailUrl))
             } catch is CancellationError {
                 return

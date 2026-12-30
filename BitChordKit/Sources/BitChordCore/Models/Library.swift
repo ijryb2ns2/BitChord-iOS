@@ -107,6 +107,9 @@ public struct DetailPage: Codable, Hashable, Sendable {
     public var subscription: SubscriptionState?
     /// Pictures made for the page's header, drawn there instead of the cover: one for a wide header
     /// and one for a tall one. Only some of Spotify's own playlists have them.
+    /// The artist's own wordmark, when the page's header carries one: the hand-lettered signature
+    /// YouTube Music draws over the photo. Drawn instead of the name where the panel shows one.
+    public var wordmarkUrl: String?
     public var wideHeaderUrl: String?
     public var tallHeaderUrl: String?
     public var hasHeaderPicture: Bool { wideHeaderUrl != nil || tallHeaderUrl != nil }
@@ -129,7 +132,8 @@ public struct DetailPage: Codable, Hashable, Sendable {
         description: String? = nil,
         subscriberCountText: String? = nil,
         monthlyListenerCount: String? = nil,
-        subscription: SubscriptionState? = nil
+        subscription: SubscriptionState? = nil,
+        wordmarkUrl: String? = nil
     ) {
         self.browseId = browseId
         self.title = title
@@ -144,6 +148,7 @@ public struct DetailPage: Codable, Hashable, Sendable {
         self.subscriberCountText = subscriberCountText
         self.monthlyListenerCount = monthlyListenerCount
         self.subscription = subscription
+        self.wordmarkUrl = wordmarkUrl
     }
 }
 
@@ -188,6 +193,8 @@ public struct ArtistPage: Codable, Hashable, Sendable {
     public var monthlyListenerCount: String?
     /// The header's subscribe button, when the page carries one.
     public var subscription: SubscriptionState?
+    /// The artist's hand-lettered wordmark, over the photo (YouTube's `foregroundThumbnail`).
+    public var wordmarkUrl: String?
 
     public init(
         songs: [Song],
@@ -198,7 +205,8 @@ public struct ArtistPage: Codable, Hashable, Sendable {
         description: String? = nil,
         subscriberCountText: String? = nil,
         monthlyListenerCount: String? = nil,
-        subscription: SubscriptionState? = nil
+        subscription: SubscriptionState? = nil,
+        wordmarkUrl: String? = nil
     ) {
         self.songs = songs
         self.moreSongsBrowseId = moreSongsBrowseId
@@ -209,6 +217,7 @@ public struct ArtistPage: Codable, Hashable, Sendable {
         self.subscriberCountText = subscriberCountText
         self.monthlyListenerCount = monthlyListenerCount
         self.subscription = subscription
+        self.wordmarkUrl = wordmarkUrl
     }
 }
 

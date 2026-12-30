@@ -148,6 +148,18 @@ struct ArtistScreen: View {
                 .frame(maxWidth: 240)
                 .frame(height: min(44, 240 / max(signature.aspect, 1)))
                 .accessibilityHidden(true)
+            } else if let wordmark = page.wordmarkUrl {
+                // The artist's own lettering, the way YouTube Music draws it over the photo. It
+                // stands where the name would, and the name is still said underneath for the
+                // screen reader and for anybody who reads a logo as a picture.
+                AsyncImage(url: URL(string: wordmark)) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Color.clear
+                }
+                .frame(maxWidth: 300, maxHeight: 72)
+                .padding(.top, 12)
+                .accessibilityHidden(true)
             }
             Text(page.title)
                 .font(CollectionsType.display)
