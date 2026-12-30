@@ -90,12 +90,35 @@ struct ArtistScreen: View {
     private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize, topInset: CGFloat) -> some View {
         let artHeight = detailArtHeight(size: size, topInset: topInset, isArtist: true)
         let songs = page.songs.value ?? []
+        // The desktop page (ArtistPage.tsx) is a different page from the phone's once there is room
+        // for it: a 1165:604 banner instead of the phone's near-square photo, Latest Release and Top
+        // Songs side by side under it, and About last.
+        let wide = size.width >= 700
         ScrollView {
             // The header outside the lazy stack, so its scroll reading survives it going out of
             // sight (see AlbumPlaylistScreen).
             VStack(spacing: 0) {
-            header(page: page, palette: palette, artHeight: artHeight)
+            if wide {
+                desktopHero(page: page, palette: palette, width: size.width, viewport: size.height, songs: songs)
+            } else {
+                header(page: page, palette: palette, artHeight: artHeight)
+            }
             LazyVStack(spacing: 0) {
+                if wide {
+                    desktopActions(page: page, songs: songs, palette: palette)
+                    if !songs.isEmpty {
+                        topTier(page: page, songs: songs, palette: palette, width: size.width)
+                    }
+                    songsState(page: page, palette: palette, width: size.width, includeTopSongs: false)
+                    ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
+                        releaseShelf(shelf, palette: palette)
+                            .padding(.top, 26)
+                    }
+                    if let description = page.description, !description.isEmpty {
+                        AboutSection(title: L10n.aboutArtist, text: description, palette: palette)
+                            .padding(.top, 8)
+                    }
+                } else {
                 if page.subscriberCountText != nil || page.monthlyListenerCount != nil {
                     statsRow(page: page, palette: palette)
                 }
@@ -107,22 +130,13 @@ struct ArtistScreen: View {
                 if let description = page.description, !description.isEmpty {
                     AboutSection(title: L10n.aboutArtist, text: description, palette: palette)
                 }
-                switch page.songs {
-                case .loading:
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<4, id: \.self) { _ in SongRowSkeleton() }
-                        ShelfSkeleton()
-                    }
-                case .error(let message):
-                    MessageState(message: message, textColor: palette.onBackgroundVariantColor)
-                case .success(let all):
-                    topSongs(CollectionsLimits.topSongs(of: all), page: page, palette: palette, width: size.width)
-                }
+                songsState(page: page, palette: palette, width: size.width)
                 // A Videos shelf is drawn only while the switch is on. Every other shelf here holds
                 // no video cards, so this filter costs them nothing.
                 ForEach(Array(visibleShelves.enumerated()), id: \.offset) { _, shelf in
                     releaseShelf(shelf, palette: palette)
                         .padding(.top, 22)
+                }
                 }
             }
             }
@@ -177,6 +191,230 @@ struct ArtistScreen: View {
                 .accessibilityIdentifier("detail.title")
             }
         }
+    }
+
+    // MARK: - Desktop page
+
+    /// The wide page follows `ArtistPage.tsx`: a 1165:604 banner melting into the page, the artist's
+    /// lettering (or the name) and one 56pt Play circle at its foot, then Latest Release beside
+    /// Top Songs, the shelves, and About last. The phone keeps the near-square photo it had.
+    private func desktopHero(page: DetailPage, palette: ArtworkPalette, width: CGFloat,
+                             viewport: CGFloat, songs: [Song]) -> some View {
+        // PC's banner is 1165×604 and its frame is bounded: 340pt at the smallest, 704pt or 82%
+        // of the window at the tallest.
+        let height = min(max(width / (1165.0 / 604.0), 340), min(704, viewport * 0.82))
+        return ZStack(alignment: .bottom) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .overlay {
+                    AsyncImage(url: URL(string: page.thumbnailUrl ?? "")) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        palette.backgroundColor
+                    }
+                }
+                .clipped()
+                .accessibilityHidden(true)
+
+            // The photo melts into the page tint: transparent down to 42%, then the page's own
+            // colour, exactly where the PC hero's bottom gradient lands.
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.40),
+                    .init(color: palette.backgroundColor.opacity(0.55), location: 0.76),
+                    .init(color: palette.backgroundColor, location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            VStack(spacing: 10) {
+                if let wordmark = page.wordmarkUrl {
+                    AsyncImage(url: URL(string: wordmark)) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        Color.clear
+                    }
+                    .frame(maxWidth: min(width * 0.62, 560), maxHeight: 96)
+                    .accessibilityLabel(page.title)
+                } else {
+                    Text(page.title)
+                        .font(CollectionsType.display)
+                        .foregroundStyle(palette.onBackgroundColor)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if let audience = audienceLine(page) {
+                    Text(audience)
+                        .font(CollectionsType.label)
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .lineLimit(1)
+                }
+                if !songs.isEmpty {
+                    PlayPill(iconOnly: true, size: 56) {
+                        player.play(songs, startAt: 0, source: source(page))
+                    }
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("artist.play")
+                }
+            }
+            .padding(.horizontal, CollectionsMetrics.headerGutter)
+            .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// PC's hero carries no subscribe button; the phone's pair instead sit just under it so a
+    /// signed-in listener can still subscribe and shuffle on the wide page.
+    @ViewBuilder
+    private func desktopActions(page: DetailPage, songs: [Song], palette: ArtworkPalette) -> some View {
+        let subscription = store.service.isSignedIn ? page.subscription : nil
+        if !songs.isEmpty || subscription != nil {
+            HStack(spacing: 12) {
+                if let subscription {
+                    CircleIconButton(symbol: subscription.subscribed ? AppSymbol.check : AppSymbol.plus,
+                                     label: subscription.subscribed ? L10n.unsubscribe : L10n.subscribe,
+                                     size: 46,
+                                     haptic: subscription.subscribed ? .toggleOff : .toggleOn,
+                                     identifier: "artist.subscribe") {
+                        Task { await store.toggleSubscription(browseId) }
+                    }
+                }
+                CircleIconButton(symbol: AppSymbol.shuffle, label: L10n.shuffle, size: 46, haptic: .resume,
+                                 identifier: "detail.shuffle") {
+                    player.shufflePlay(songs, source: source(page))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 18)
+        }
+    }
+
+    /// Latest Release and Top Songs, laid out the way PC lays them out: a 196pt sleeve with its
+    /// year-and-title column beside a four-row Top Songs grid, scrolling sideways together.
+    private func topTier(page: DetailPage, songs: [Song], palette: ArtworkPalette, width: CGFloat) -> some View {
+        let top = CollectionsLimits.topSongs(of: songs)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 28) {
+                if let release = latestRelease(page) {
+                    latestReleaseCard(release, palette: palette, page: page)
+                }
+                if !top.isEmpty {
+                    topSongsGrid(top, page: page, palette: palette, columnWidth: width >= 1000 ? 330 : 300)
+                }
+            }
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .padding(.top, 30)
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .padding(.bottom, 4)
+    }
+
+    private func latestReleaseCard(_ item: ShelfItem, palette: ArtworkPalette, page: DetailPage) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Latest Release")
+                .font(CollectionsType.headline)
+                .foregroundStyle(palette.onBackgroundColor)
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 14) {
+                ArtworkImage(item.thumbnailUrl, pixels: 800, cornerRadius: 16)
+                    .frame(width: 196, height: 196)
+                    .clipShape(.rect(cornerRadius: 16))
+                VStack(alignment: .leading, spacing: 3) {
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(CollectionsType.label)
+                            .foregroundStyle(palette.onBackgroundVariantColor)
+                            .lineLimit(1)
+                    }
+                    Text(item.title)
+                        .font(CollectionsType.title)
+                        .foregroundStyle(palette.onBackgroundColor)
+                        .lineLimit(2)
+                }
+                .frame(width: 168, alignment: .leading)
+            }
+            .contentShape(.rect)
+            .onTapGesture {
+                if let route = Self.route(for: item) { model.router.open(route) }
+            }
+        }
+        .frame(width: 196 + 14 + 168, alignment: .leading)
+    }
+
+    private func topSongsGrid(_ top: [Song], page: DetailPage, palette: ArtworkPalette,
+                              columnWidth: CGFloat) -> some View {
+        let rows = Array(repeating: GridItem(.fixed(60), spacing: 0, alignment: .topLeading), count: 4)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(L10n.topSongs)
+                    .font(CollectionsType.headline)
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            LazyHGrid(rows: rows, spacing: 18) {
+                ForEach(top, id: \.videoId) { song in
+                    CompactSongRow(song: song, palette: palette) {
+                        player.play(top, startAt: top.firstIndex(of: song) ?? 0, source: source(page))
+                    } onMore: {
+                        model.router.present(.songActions(song))
+                    }
+                    .frame(width: columnWidth)
+                }
+            }
+            .accessibilityIdentifier("artist.topSongs")
+        }
+    }
+
+    @ViewBuilder
+    private func songsState(page: DetailPage, palette: ArtworkPalette, width: CGFloat,
+                            includeTopSongs: Bool = true) -> some View {
+        switch page.songs {
+        case .loading:
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(0..<4, id: \.self) { _ in SongRowSkeleton() }
+                ShelfSkeleton()
+            }
+        case .error(let message):
+            MessageState(message: message, textColor: palette.onBackgroundVariantColor)
+        case .success(let all):
+            if includeTopSongs {
+                topSongs(CollectionsLimits.topSongs(of: all), page: page, palette: palette, width: width)
+            }
+        }
+    }
+
+    /// The newest release on the page: PC's `pickLatestRelease`, reading a four-digit year out of
+    /// the card's subtitle and keeping the largest. Albums win over playlists, as there.
+    private func latestRelease(_ page: DetailPage) -> ShelfItem? {
+        let cards = page.sections.flatMap(\.items).filter { $0.browseId != nil }
+        let albums = cards.filter { item in
+            guard let id = item.browseId else { return false }
+            return BrowseType.of(browseId: id, fallback: .album) == .album
+        }
+        let candidates = albums.isEmpty ? cards : albums
+        func year(_ text: String) -> Int {
+            let digits = text.split(whereSeparator: { !$0.isNumber })
+            for run in digits where run.count == 4 {
+                if let value = Int(run), (1900...2100).contains(value) { return value }
+            }
+            return -1
+        }
+        return candidates.max { year($0.subtitle) < year($1.subtitle) }
+    }
+
+    private func audienceLine(_ page: DetailPage) -> String? {
+        var parts: [String] = []
+        if let subscribers = page.subscriberCountText {
+            parts.append(L10n.subscribers(DetailText.leadingNumber(subscribers)))
+        }
+        if let listeners = page.monthlyListenerCount {
+            parts.append(L10n.monthlyListeners(DetailText.leadingNumber(listeners)))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func statsRow(page: DetailPage, palette: ArtworkPalette) -> some View {
