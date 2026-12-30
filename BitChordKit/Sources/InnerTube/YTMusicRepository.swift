@@ -378,6 +378,18 @@ public final class YTMusicRepository: Sendable {
     /// there isn't one (remembered, unless the search itself failed).
     /// Video uploads that carry the song rather than being the music video: lyric sheets, static
     /// visualisers, audio rips, fan edits. Titles say so, which is what this reads.
+    /// A searched or paired counterpart marked as the video cut it is.
+    ///
+    /// YouTube's rows leave the type out often enough that the switch used to land on a video the
+    /// UI still drew as a song — square sleeve, animated cover, no player — which is the desktop's
+    /// reason for setting `video: wantVideo` on the swapped track rather than trusting the row.
+    static func asVideo(_ song: Song) -> Song {
+        var video = song
+        video.isVideo = true
+        video.isVideoOrigin = true
+        return video
+    }
+
     static func isNotMusicVideoUpload(_ title: String) -> Bool {
         let text = title.lowercased()
         // A live cut, a remix and a cover are different recordings, not the music video the label
@@ -408,14 +420,14 @@ public final class YTMusicRepository: Sendable {
         // label's own upload, and no guessing. The search below is only for songs YouTube pairs
         // with nothing. Asked before the remembered answer: a stale search guess must not keep
         // "convert to video" landing on the wrong picture.
-        if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo, other.isVideo,
-           !Self.isNotMusicVideoUpload(other.title) {
+        if let pair = await versionPair(for: song), let other = pair.other, !pair.isVideo,
+           other.videoId != song.videoId, !Self.isNotMusicVideoUpload(other.title) {
             if let cached = await caches.videoVersion(song.videoId), let guessed = cached.song,
                guessed.videoId != other.videoId {
                 DebugLog.d(Self.log, "video switch: pair '\(other.videoId)' replaces an earlier guess '\(guessed.videoId)'")
             }
-            await caches.storeVideoVersion(other, for: song.videoId)
-            return other
+            await caches.storeVideoVersion(Self.asVideo(other), for: song.videoId)
+            return Self.asVideo(other)
         }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
         // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
@@ -450,8 +462,8 @@ public final class YTMusicRepository: Sendable {
                 ?? (official.isEmpty ? nil : matcher.bestMatch(among: pool, for: song))
             if let match {
                 DebugLog.d(Self.log, "video switch: '\(song.title)' -> '\(match.title)' (\(query))")
-                await caches.storeVideoVersion(match, for: song.videoId)
-                return match
+                await caches.storeVideoVersion(Self.asVideo(match), for: song.videoId)
+                return Self.asVideo(match)
             }
         }
         DebugLog.w(Self.log, "video switch: no video match for '\(song.title)' by '\(song.artist)'")

@@ -647,7 +647,11 @@ final class AppModel {
             let audio = await repository.resolveAudio(for: song, using: TrackMatcherVersions())
             return audio.videoId == song.videoId ? nil : audio
         }
-        return await repository.resolveVideo(for: song, using: TrackMatcherVersions())
+        // The video side is matched without runtimes: an MV carries intros and outros the song
+        // doesn't, so holding the two to the same length threw away right answers and left the
+        // switch doing nothing on tracks whose video is a minute longer (the desktop's
+        // `durationSec: null` for exactly this search).
+        return await repository.resolveVideo(for: song, using: TrackMatcherVideoSearch())
     }
 
     /// The Dolby Atmos switch, readable from the stream factory's background closures.
@@ -713,6 +717,22 @@ struct TrackMatcherVersions: SongVersionMatching {
 
     func bestOfficialAudio(forVideo song: Song, among candidates: [Song]) -> Song? {
         TrackMatcher.bestOfficialAudioForVideo(candidates, TrackMatcher.targetOf(song))
+    }
+}
+
+/// The matcher for "this song's music video": title, artist, album, explicit — but no runtime.
+struct TrackMatcherVideoSearch: SongVersionMatching {
+    static func target(_ song: Song) -> TrackMatcher.Target {
+        TrackMatcher.Target(song.title, song.artist, durationSec: nil, album: song.albumName,
+                            isExplicit: song.isExplicit, isVideo: song.isVideo)
+    }
+
+    func searchQueries(for song: Song) -> [String] {
+        TrackMatcher.queries(Self.target(song))
+    }
+
+    func bestMatch(among candidates: [Song], for song: Song) -> Song? {
+        TrackMatcher.best(candidates, Self.target(song))
     }
 }
 
