@@ -1,3 +1,5 @@
+import Automix
+import BitChordCore
 import Foundation
 import SwiftUI
 
@@ -15,6 +17,8 @@ struct AutomixOverviewSheet: View {
     let title: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(PlayerController.self) private var player
+    @Environment(AppSettings.self) private var settings
     @State private var overview: AutomixOverviewFile?
     @State private var loaded = false
 
@@ -66,10 +70,75 @@ struct AutomixOverviewSheet: View {
         .accessibilityIdentifier("sheet.automixOverview")
     }
 
+
+    /// The pair's panel, built from both tracks' stored analysis and the engine's own fader law.
+    ///
+    /// Nil when there is no next track, or when the next one has nothing stored yet: a second deck
+    /// drawn from guesses would be worse than no panel at all.
+    private var mixPanel: MixTransitionPanel? {
+        guard let overview, let next = nextSong, let nextFile = AutomixOverviewFile.load(videoId: next.videoId) else { return nil }
+        let fade = settings.crossfadeSeconds > 0 ? Double(settings.crossfadeSeconds) : 6
+        let outEnd = (overview.mixOutTime ?? 0) > 0 ? overview.mixOutTime! : (overview.contentEndTime ?? 0)
+        let outStart = max(0, outEnd - fade)
+        let inStart = (nextFile.mixInTime ?? 0) > 0 ? nextFile.mixInTime! : 0
+        let inEnd = inStart + fade
+
+        let style = MixStyleID(id: settings.automixMixStyle).map(MixStyles.style)
+        let samples = 24
+        let fadeOut: [Double] = (0...samples).map { step in
+            let x = Double(step) / Double(samples)
+            if let style { return MixStyles.value(style, outgoing: true, lane: .gain, x: x) }
+            return cos(x * .pi / 2)
+        }
+        let fadeIn: [Double] = (0...samples).map { step in
+            let x = Double(step) / Double(samples)
+            if let style { return MixStyles.value(style, outgoing: false, lane: .gain, x: x) }
+            return sin(x * .pi / 2)
+        }
+
+        let interval = overview.beatInterval ?? 0
+        let marks = (overview.downbeats ?? []).filter { $0 >= outStart && $0 <= outEnd && outEnd > outStart }
+            .map { ($0 - outStart) / (outEnd - outStart) }
+        let beats = interval > 0 ? fade / interval : 0
+
+        return MixTransitionPanel(
+            outgoing: MixTransitionPanel.Deck(
+                title: title, artist: player.currentSong?.artist ?? "",
+                artwork: player.currentSong?.thumbnailUrl,
+                bpm: overview.bpm ?? 0, key: overview.key ?? "", duration: overview.duration ?? 0,
+                energy: overview.energyCurve ?? [], low: overview.lowEnergyCurve ?? [],
+                vocal: overview.vocalActivityMask ?? [],
+                blendStart: outStart, blendEnd: outEnd,
+                analysing: overview.provisional == true
+            ),
+            incoming: MixTransitionPanel.Deck(
+                title: next.title, artist: next.artist, artwork: next.thumbnailUrl,
+                bpm: nextFile.bpm ?? 0, key: nextFile.key ?? "", duration: nextFile.duration ?? 0,
+                energy: nextFile.energyCurve ?? [], low: nextFile.lowEnergyCurve ?? [],
+                vocal: nextFile.vocalActivityMask ?? [],
+                blendStart: inStart, blendEnd: inEnd,
+                analysing: nextFile.provisional == true
+            ),
+            fadeOut: fadeOut, fadeIn: fadeIn, beatMarks: marks, beats: beats,
+            bassSwapAt: style?.bassSwapAt, progress: nil,
+            accent: .orange
+        )
+    }
+
+    private var nextSong: Song? {
+        guard player.hasNext else { return nil }
+        let index = player.currentIndex + 1
+        return player.songs.indices.contains(index) ? player.songs[index] : nil
+    }
+
     @ViewBuilder
     private var content: some View {
         if let overview {
             VStack(alignment: .leading, spacing: 18) {
+                if let panel = mixPanel {
+                    panel
+                        .accessibilityHidden(true)
+                }
                 AutomixWaveformView(overview: overview)
                     .frame(height: 96)
                     .accessibilityHidden(true)
