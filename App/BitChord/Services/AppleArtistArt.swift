@@ -91,7 +91,9 @@ final class AppleArtistArtLoader {
     /// Case, accents and punctuation are not what makes two names different.
     static func normalized(_ name: String) -> String {
         let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-        return String(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        return folded.unicodeScalars.reduce(into: "") { kept, scalar in
+            if CharacterSet.alphanumerics.contains(scalar) { kept.unicodeScalars.append(scalar) }
+        }
     }
 
     // MARK: - The page's hydration JSON

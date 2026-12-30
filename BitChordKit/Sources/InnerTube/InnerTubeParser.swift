@@ -1228,7 +1228,7 @@ public enum InnerTubeParser {
             let stated = statedMusicVideoType(in: renderer)
             let isVideoUpload = stated == "MUSIC_VIDEO_TYPE_OMV" || stated == "MUSIC_VIDEO_TYPE_UGC"
             let looksLikeVideo = isVideoUpload
-                || (stated == nil && looksLikeMusicVideo(title: title, subtitle: subtitle.joined(separator: " ")))
+                || (stated == nil && looksLikeMusicVideo(title: title, subtitle: subtitle))
             guard keepsVideoCards, looksLikeVideo else {
                 return nil
             }
