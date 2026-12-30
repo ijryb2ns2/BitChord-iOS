@@ -76,7 +76,7 @@ struct VideoStagePlayer: View {
                                 .frame(width: max(0, min(1080, size.width - (compact ? 48 : 80))))
                         }
                         // The two corners the PC keeps in every state: the lyrics on the left,
-                        // the sound and the autoplay list on the right.
+                        // the sound and the queue on the right.
                         HStack(spacing: 22) {
                             Button {
                                 withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() }
@@ -95,13 +95,16 @@ struct VideoStagePlayer: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(L10n.upNext)
-                            Button { player.toggleAutoplay() } label: {
-                                Image(systemName: AppSymbol.infinity)
+                            Button {
+                                withAnimation(NowPlayingMotion.collapse) { model.panes.toggleQueue() }
+                            } label: {
+                                Image(systemName: AppSymbol.queue)
                                     .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(player.isAutoplayEnabled ? Color.accentColor : .white.opacity(0.75))
+                                    .foregroundStyle(model.panes.queueOpen ? Color.accentColor : .white)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.autoplay)
+                            .accessibilityLabel(L10n.upNext)
+                            .accessibilityIdentifier("nowPlaying.queue")
                         }
                         .padding(.horizontal, compact ? 22 : 34)
                         .padding(.bottom, compact ? 8 : 14)
