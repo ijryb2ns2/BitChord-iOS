@@ -172,6 +172,12 @@ struct SongActionsSheet: View {
                            identifier: "songActions.automixOverview") {
                 showingAutomixOverview = true
             }
+            // Karaoke: the instrumental is separated on this device, so the row carries the pass's
+            // own progress rather than pretending the switch is instant.
+            SheetActionRow(symbol: karaokeSymbol, label: "Karaoke", value: karaokeValue,
+                           accent: palette.accentColor, identifier: "songActions.karaoke") {
+                model.karaoke.toggle()
+            }
             SheetActionRow(symbol: AppSymbol.sleepTimer, label: L10n.sleepTimer, value: sleepTimerStatus,
                            accent: palette.accentColor, identifier: "songActions.sleepTimer") {
                 pickingSleepTimer = true
@@ -200,6 +206,19 @@ struct SongActionsSheet: View {
             }
         }
     }
+
+    /// Karaoke's row reads the separation's state, so a pass in flight shows its percentage
+    /// ("Separating 38%") instead of a switch that looks stuck.
+    private var karaokeValue: String {
+        switch model.karaoke.phase {
+        case .off: return "Off"
+        case .preparing(let progress): return "\(Int(progress * 100))%"
+        case .on: return "On"
+        case .failed: return "Failed"
+        }
+    }
+
+    private var karaokeSymbol: String { model.karaoke.phase == .on ? "mic.slash" : "mic" }
 
     /// The version rows: which recording is playing, answered before anything else on the menu.
     @ViewBuilder
