@@ -133,6 +133,17 @@ public final class AppSettings {
         didSet { write(.artistVideos, artistVideos) }
     }
 
+    /// Whether to look up artists' handwritten signatures. Off by default: the provider is a
+    /// service the listener hosts or trusts, so nothing is fetched until they name one.
+    public var artistSignatureEnabled: Bool = false {
+        didSet { write(.artistSignatureEnabled, artistSignatureEnabled) }
+    }
+
+    /// The signature service's base URL (`GET {base}/v1/signatures?artist=…`). Empty means none.
+    public var artistSignatureBaseURL: String = "" {
+        didSet { write(.artistSignatureBaseURL, artistSignatureBaseURL) }
+    }
+
     /// Level every track to the same loudness using YouTube's per-track loudness figure
     /// (``ResolvedStream/loudnessDb``). On by default: a queue drawn from several sources spans
     /// mastering eras fifteen decibels apart. It is still a gain, so the audio pipeline readout
@@ -912,6 +923,8 @@ public final class AppSettings {
         automixPerformanceMode = readEnum(.automixPerformanceMode, default: .balanced)
         skipSilence = readBool(.skipSilence, default: false)
         artistVideos = readBool(.artistVideos, default: true)
+        artistSignatureEnabled = readBool(.artistSignatureEnabled, default: false)
+        artistSignatureBaseURL = readString(.artistSignatureBaseURL) ?? ""
         loudnessNormalization = readBool(.loudnessNormalization, default: true)
         dolbyAtmos = readBool(.dolbyAtmos, default: true)
         migrateDirectSourceStream()

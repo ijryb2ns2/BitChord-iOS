@@ -20,6 +20,8 @@ extension AppSettings {
         case automixPerformanceMode = "automix_performance_mode"
         case skipSilence = "skip_silence"
         case artistVideos = "artist_videos"
+        case artistSignatureEnabled = "artist_signature_enabled"
+        case artistSignatureBaseURL = "artist_signature_base_url"
         case loudnessNormalization = "loudness_normalization"
         case dolbyAtmos = "dolby_atmos"
         /// Android's on/off switch for "Direct source stream" (on is Always). Still written beside
