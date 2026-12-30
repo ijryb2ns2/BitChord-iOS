@@ -1,3 +1,4 @@
+import BitChordCore
 import Canvas
 import SwiftUI
 

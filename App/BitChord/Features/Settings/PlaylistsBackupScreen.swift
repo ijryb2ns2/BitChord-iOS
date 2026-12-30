@@ -1,4 +1,5 @@
 import BitChordCore
+import Foundation
 import SwiftUI
 
 /// Backups, as far as this app can take them without a cloud account of its own.
