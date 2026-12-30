@@ -31,6 +31,7 @@ struct SettingsScreen: View {
     @State private var pickingLanguage = false
     @State private var openingSpotifyCanvas = false
     @State private var openingArtistSignature = false
+    @State private var openingKaraoke = false
     // What the last export or import did, shown on the row that did it rather than as a toast: a
     // backup is the one action here whose outcome nobody can check by looking at the app
     // afterwards. Held per direction, or an import's result reports itself under "Export".
@@ -99,6 +100,7 @@ struct SettingsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(isPresented: $openingSpotifyCanvas) { SpotifyCanvasSetupScreen() }
         .navigationDestination(isPresented: $openingArtistSignature) { ArtistSignatureSetupScreen() }
+        .navigationDestination(isPresented: $openingKaraoke) { KaraokeSettingsScreen() }
         .task {
             for await status in app.network.statusUpdates() {
                 metered = status.isMetered
@@ -259,6 +261,14 @@ struct SettingsScreen: View {
                 AnalysisModelsRow()
             }
             .padding(.vertical, 4)
+        case .karaoke:
+            // Where the separated instrumentals live: what they cost on disk, and one place to
+            // throw them away. A stem is re-derivable, so it is never part of a backup.
+            SettingsRow(symbol: "mic", title: "Karaoke",
+                        subtitle: "Separated instrumentals kept on this device",
+                        value: ByteCountFormatter.string(fromByteCount: KaraokeStore.bytesOnDisk(), countStyle: .file)) {
+                openingKaraoke = true
+            }
         case .skipSilence:
             // Android explains that silence skipping does nothing on its float output branch; on
             // iOS the detector runs in the app's own tap, so the plain subtitle is always true.

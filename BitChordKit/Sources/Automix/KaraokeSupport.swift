@@ -74,6 +74,13 @@ public enum KaraokeStore {
         }
     }
 
+    /// How many finished stems are cached. A half-written `.partial` does not count: it is not
+    /// playable, and the pass that makes it will rename it when it is.
+    public static func separatedCount() -> Int {
+        guard let list = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return 0 }
+        return list.filter { $0.pathExtension == "m4a" }.count
+    }
+
     public static func clear() throws {
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         try FileManager.default.removeItem(at: directory)
