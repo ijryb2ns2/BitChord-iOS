@@ -80,6 +80,10 @@ struct AlbumPlaylistScreen: View {
     @ViewBuilder
     private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
         let artHeight = detailArtHeight(size: size, topInset: topInset, isArtist: false)
+        // From an iPad's width up the page takes the desktop's shape: the sleeve as a card on the
+        // left, the release's own column beside it. Under it the layout stays the phone's, which is
+        // what Android does and what the sleeve's full-bleed form was drawn for.
+        let wide = size.width >= 700
         let tracks = trackList.value(for: DetailTrackList.Input(songs: page.songs.value ?? [], suggested: page.suggestedSongs,
                                                                 sort: settings.detailSongSort(for: browseId), query: query),
                                      DetailTrackList.init)
@@ -94,7 +98,7 @@ struct AlbumPlaylistScreen: View {
                 // and a lazy stack drops it once it is out of sight — which put the bar's title
                 // back to hidden just as the header's own title had gone under it.
                 VStack(spacing: 0) {
-                header(page: page, palette: palette, artHeight: artHeight, wide: size.width > artHeight, songs: tracks.sorted, playtime: tracks.playtime)
+                header(page: page, palette: palette, artHeight: artHeight, wide: wide, songs: tracks.sorted, playtime: tracks.playtime)
                     .id("header")
                 LazyVStack(spacing: 0) {
                     if searching {
@@ -104,7 +108,7 @@ struct AlbumPlaylistScreen: View {
                     // Both a record and a playlist carry an editorial note, and Android's
                     // DetailScreen shows either; iOS used to show only the album's, so a
                     // curator's playlist arrived with no explanation of what it is for.
-                    if let description = page.description, !description.isEmpty {
+                    if let description = page.description, !description.isEmpty, !wide {
                         AboutSection(title: page.type == .album ? L10n.aboutAlbum : "About this playlist",
                                      text: description, palette: palette)
                             .padding(.bottom, 12)
@@ -152,8 +156,12 @@ struct AlbumPlaylistScreen: View {
         // A browse card's subtitle sometimes omits the artist; the tracks know who it is.
         let credit = lines.credit.isEmpty ? (songs.first?.artist ?? "") : lines.credit
         let artist = songs.first
-        return ZStack(alignment: .bottom) {
-            DetailArtworkHeaderBackground(artwork: page.headerArtwork(wide: wide),
+        if wide {
+            return AnyView(desktopHeader(page: page, palette: palette, artHeight: artHeight, songs: songs, credit: credit,
+                                         meta: lines.meta, artist: artist))
+        }
+        return AnyView(ZStack(alignment: .bottom) {
+            DetailArtworkHeaderBackground(artwork: sleeveArtwork(page, songs: songs, wide: false),
                                           pixels: wide && page.wideHeaderUrl != nil ? ArtworkSize.player : ArtworkSize.header,
                                           // Their faces sit in the upper half.
                                           cropAnchor: page.hasHeaderPicture ? .top : .center,
@@ -187,7 +195,80 @@ struct AlbumPlaylistScreen: View {
             }
             .padding(.horizontal, CollectionsMetrics.headerGutter)
             .padding(.bottom, 14)
+        })
+    }
+
+    /// The desktop's release header: the sleeve as a card, the title and its facts in a column
+    /// beside it, and the actions under the words rather than across the bottom of a picture.
+    private func desktopHeader(page: DetailPage, palette: ArtworkPalette, artHeight: CGFloat, songs: [Song],
+                               credit: String, meta: String, artist: Song?) -> some View {
+        ZStack(alignment: .bottom) {
+            DetailArtworkHeaderBackground(artwork: sleeveArtwork(page, songs: songs, wide: true),
+                                          pixels: page.wideHeaderUrl != nil ? ArtworkSize.player : ArtworkSize.header,
+                                          cropAnchor: page.hasHeaderPicture ? .top : .center,
+                                          palette: palette, artHeight: artHeight,
+                                          reduceBlur: settings.reduceDynamicBlur, canvas: canvas)
+            HStack(alignment: .top, spacing: 34) {
+                ReleaseSleeve(artwork: sleeveArtwork(page, songs: songs, wide: true),
+                              collage: page.type == .playlist ? collageUrls(songs) : [])
+                    .frame(width: 300, height: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 22, y: 14)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(page.title)
+                        .font(.system(size: 40, weight: .bold))
+                        .foregroundStyle(palette.onBackgroundColor)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("detail.title")
+                        .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
+                    if !credit.isEmpty {
+                        creditLine(credit, artist: artist, palette: palette)
+                    }
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(CollectionsType.labelSmall)
+                            .tracking(0.7)
+                            .foregroundStyle(palette.onBackgroundVariantColor)
+                            .lineLimit(1)
+                    }
+                    if let description = page.description, !description.isEmpty {
+                        Text(description)
+                            .font(.system(size: 17))
+                            .foregroundStyle(palette.onBackgroundVariantColor)
+                            .lineLimit(4)
+                            .padding(.top, 6)
+                    }
+                    if !songs.isEmpty {
+                        actionRow(page: page, songs: songs)
+                            .padding(.top, 18)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 40)
+            .padding(.bottom, 26)
         }
+    }
+
+    /// What the page draws as its sleeve: the release's own picture, and for a playlist whose
+    /// header came without one, the first track's cover rather than an empty wash.
+    private func sleeveArtwork(_ page: DetailPage, songs: [Song], wide: Bool) -> String? {
+        page.headerArtwork(wide: wide) ?? songs.lazy.compactMap(\.thumbnailUrl).first { !$0.isEmpty }
+    }
+
+    /// The first four tracks' covers, for a playlist whose own art is a collage of what is in it —
+    /// YouTube Music ships one for its editorial playlists, and this device draws the same shape
+    /// rather than a single song's cover standing for the whole list.
+    private func collageUrls(_ songs: [Song]) -> [String] {
+        var seen: Set<String> = []
+        var urls: [String] = []
+        for song in songs {
+            guard let url = song.thumbnailUrl, !url.isEmpty, seen.insert(url).inserted else { continue }
+            urls.append(url)
+            if urls.count == 4 { break }
+        }
+        return urls
     }
 
     @ViewBuilder
@@ -404,5 +485,46 @@ extension Song {
         var copy = self
         copy.thumbnailUrl = fallback
         return copy
+    }
+}
+
+/// The release's sleeve as a card: one picture, or the two-by-two collage a playlist's four
+/// opening tracks make when the release has no art of its own.
+struct ReleaseSleeve: View {
+    let artwork: String?
+    let collage: [String]
+    var canvas: CanvasArtwork?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = proxy.size.width
+            if collage.count >= 4 {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { tile(collage[0], size: side / 2); tile(collage[1], size: side / 2) }
+                    HStack(spacing: 0) { tile(collage[2], size: side / 2); tile(collage[3], size: side / 2) }
+                }
+            } else if let artwork, !artwork.isEmpty {
+                AsyncImage(url: URL(string: artwork)) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.white.opacity(0.08)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .clipped()
+            } else {
+                Color.white.opacity(0.08)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tile(_ url: String, size: CGFloat) -> some View {
+        AsyncImage(url: URL(string: url)) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Color.white.opacity(0.08)
+        }
+        .frame(width: size, height: size)
+        .clipped()
     }
 }
