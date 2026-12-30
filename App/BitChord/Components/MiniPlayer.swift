@@ -145,15 +145,15 @@ struct MiniPlayer: View {
             .overlay {
                 // The live frame sits over the still artwork, as the desktop LCD does: the shape is
                 // the same either way, so the bar does not move when the picture arrives or drops.
-                if video, app.videoDeck.isShowing {
-                    VideoSurface(player: app.videoDeck.player)
+                if video, app.miniVideoDeck.isShowing {
+                    VideoSurface(player: app.miniVideoDeck.player)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }
             .task(id: song.videoId) {
-                await app.videoDeck.track(song, following: player)
+                await app.miniVideoDeck.track(song, following: player)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .background(

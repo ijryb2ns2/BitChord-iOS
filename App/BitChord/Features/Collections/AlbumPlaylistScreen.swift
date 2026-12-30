@@ -113,7 +113,8 @@ struct AlbumPlaylistScreen: View {
                                      text: description, palette: palette)
                             .padding(.bottom, 12)
                     }
-                    trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
+                    trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers,
+                              downloadedTint: downloadedTint, wide: wide)
                     if !suggested.isEmpty {
                         DetailSectionHeading(title: L10n.suggested, palette: palette)
                         ForEach(Array(suggested.enumerated()), id: \.element.videoId) { index, song in
@@ -324,7 +325,7 @@ struct AlbumPlaylistScreen: View {
 
     @ViewBuilder
     private func trackRows(page: DetailPage, palette: ArtworkPalette, queue: [Song], numbers: [String: Int],
-                           downloadedTint: Color?) -> some View {
+                           downloadedTint: Color?, wide: Bool = false) -> some View {
         switch page.songs {
         case .loading:
             ForEach(0..<8, id: \.self) { _ in SongRowSkeleton() }
@@ -337,6 +338,32 @@ struct AlbumPlaylistScreen: View {
             if queue.isEmpty && !all.isEmpty {
                 MessageState(message: L10n.nothingMatches(query), textColor: palette.onBackgroundVariantColor)
             }
+            if wide {
+                // The desktop's track table (AlbumPage.tsx / PlaylistPage.tsx): Song, Artist,
+                // Album and Time in columns, headed, rather than one phone row per line.
+                DesktopTrackHeader(palette: palette, showsCover: !numbered)
+                ForEach(queue.indices, id: \.self) { position in
+                    let song = queue[position]
+                    DesktopTrackRow(
+                        song: song.withFallbackArtwork(page.thumbnailUrl),
+                        // The track's place on the release, not in what a filter or sort left.
+                        number: numbered ? numbers[song.videoId] : nil,
+                        showsCover: !numbered,
+                        album: song.albumName ?? page.title,
+                        palette: palette,
+                        downloadedTint: downloadedTint,
+                        activeTint: palette.accentColor
+                    ) {
+                        player.play(queue, startAt: position, source: source(page))
+                    } onMore: {
+                        openSongMenu(song, page: page)
+                    }
+                    .prefetchingCovers(after: position, in: numbered ? [] : queue) {
+                        [$0.withFallbackArtwork(page.thumbnailUrl).thumbnailUrl]
+                    }
+                    if position < queue.count - 1 { RowDivider(color: palette.dividerColor) }
+                }
+            } else {
             ForEach(queue.indices, id: \.self) { position in
                 let song = queue[position]
                 CollectionsSongRow(
@@ -358,6 +385,7 @@ struct AlbumPlaylistScreen: View {
                     [$0.withFallbackArtwork(page.thumbnailUrl).thumbnailUrl]
                 }
                 if position < queue.count - 1 { RowDivider(color: palette.dividerColor) }
+            }
             }
         }
     }
@@ -490,6 +518,100 @@ extension Song {
 
 /// The release's sleeve as a card: one picture, or the two-by-two collage a playlist's four
 /// opening tracks make when the release has no art of its own.
+/// The column headings of the desktop track table.
+private struct DesktopTrackHeader: View {
+    let palette: ArtworkPalette
+    let showsCover: Bool
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text("Song")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Artist").frame(width: DesktopTrackRow.artistWidth, alignment: .leading)
+            Text("Album").frame(width: DesktopTrackRow.albumWidth, alignment: .leading)
+            Text("Time").frame(width: DesktopTrackRow.timeWidth, alignment: .trailing)
+        }
+        .font(CollectionsType.label)
+        .foregroundStyle(palette.onBackgroundVariantColor)
+        .padding(.horizontal, CollectionsMetrics.gutter)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One line of the desktop track table: the sleeve (or the track's number on an album), the title,
+/// the artist, the album and the running time, in the columns the heading names.
+private struct DesktopTrackRow: View {
+    static let artistWidth: CGFloat = 180
+    static let albumWidth: CGFloat = 220
+    static let timeWidth: CGFloat = 56
+
+    let song: Song
+    let number: Int?
+    let showsCover: Bool
+    let album: String
+    let palette: ArtworkPalette
+    let downloadedTint: Color?
+    let activeTint: Color
+    let onTap: () -> Void
+    let onMore: () -> Void
+
+    var body: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 10) {
+                if showsCover {
+                    ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: 6)
+                        .artworkFrame(40, cornerRadius: 6)
+                } else if let number {
+                    Text("\(number)")
+                        .font(CollectionsType.bodySmall.monospacedDigit())
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .frame(width: 28, alignment: .trailing)
+                }
+                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(song.artist)
+                .font(CollectionsType.bodySmall)
+                .foregroundStyle(palette.onBackgroundVariantColor)
+                .lineLimit(1)
+                .frame(width: Self.artistWidth, alignment: .leading)
+
+            Text(album)
+                .font(CollectionsType.bodySmall)
+                .foregroundStyle(palette.onBackgroundVariantColor)
+                .lineLimit(1)
+                .frame(width: Self.albumWidth, alignment: .leading)
+
+            DownloadedBadge(videoId: song.videoId, tint: downloadedTint ?? palette.accentColor)
+            Text(song.durationText ?? "")
+                .font(CollectionsType.bodySmall.monospacedDigit())
+                .foregroundStyle(palette.onBackgroundVariantColor)
+                .frame(width: Self.timeWidth, alignment: .trailing)
+            Button {
+                Haptics.shared.play(.tap)
+                onMore()
+            } label: {
+                Image(systemName: AppSymbol.more)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.onBackgroundVariantColor)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.more)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, CollectionsMetrics.gutter)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .onLongPressGesture(minimumDuration: 0.4) { Haptics.shared.play(.tap); onMore() }
+        .modifier(SongRowAccessibility(song: song, isCurrent: false, onTap: onTap, onMore: onMore))
+    }
+}
+
 struct ReleaseSleeve: View {
     let artwork: String?
     let collage: [String]

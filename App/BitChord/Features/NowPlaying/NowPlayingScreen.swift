@@ -275,6 +275,19 @@ private struct PortraitPlayer: View {
     /// `onEnded` never runs.
     @GestureState private var artworkDragging = false
     @GestureState private var dismissDragging = false
+    /// Whether the transport is up over a playing video. The video takes the screen, so the deck
+    /// withdraws three seconds after the last touch and returns on a tap (the desktop video view's
+    /// behaviour); the top strip, with the close button, stays.
+    @State private var videoControlsShown = true
+
+    /// Whether a picture is up on the banner for this track: the one state in which the transport
+    /// retreats on its own.
+    private var videoUp: Bool { heroVideoForCurrentTrack() != nil }
+
+    private func revealVideoControls() {
+        guard videoUp else { return }
+        videoControlsShown = true
+    }
 
     private static let space = "nowPlaying.portrait"
     private static let topStrip: CGFloat = 34
@@ -289,6 +302,15 @@ private struct PortraitPlayer: View {
         ZStack(alignment: .top) {
             backdrop(main: main, seam: hero ? bannerHeight : 0)
                 .dockFade()
+                // Three still seconds over a playing video and the transport withdraws; a pause
+                // keeps it up, because then there is nothing to watch.
+                .task(id: videoUp) {
+                    guard videoUp else { videoControlsShown = true; return }
+                    videoControlsShown = true
+                    try? await Task.sleep(for: .seconds(3))
+                    guard !Task.isCancelled, player.isPlaying else { return }
+                    videoControlsShown = false
+                }
             if hero, bannerHeight > 0 {
                 let heroVideo: AVPlayer? = heroVideoForCurrentTrack()
                 PlayerHeroBanner(
@@ -313,6 +335,8 @@ private struct PortraitPlayer: View {
                 // and came back on landing. A zIndex change keeps the view, so the clip's player
                 // layer survives the flip.
                 .zIndex(router.nowPlaying.bannerOverPlayer ? 3 : 1)
+                // A tap on the picture brings the transport back, as it does on the desktop.
+                .onTapGesture { revealVideoControls() }
             }
             topScrim(main: main)
                 .dockFade()
@@ -344,6 +368,11 @@ private struct PortraitPlayer: View {
                         .frame(maxWidth: NowPlayingLayout.maxWidth(width: size.width))
                         .padding(.horizontal, NowPlayingLayout.gutter(width: size.width))
                         .padding(.top, 8)
+                        // Over a playing video the transport is a guest: it fades out after three
+                        // still seconds and a tap on the picture brings it back.
+                        .opacity(videoUp && !videoControlsShown ? 0 : 1)
+                        .allowsHitTesting(!(videoUp && !videoControlsShown))
+                        .animation(.easeInOut(duration: 0.25), value: videoControlsShown)
                         // The lyrics run on under it: a tap in a gap must not seek a row out of sight.
                         .contentShape(Rectangle())
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in

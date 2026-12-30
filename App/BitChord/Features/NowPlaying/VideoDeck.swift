@@ -26,9 +26,17 @@ final class VideoDeck {
     static let nudgeRate: Float = 0.1
     static let tick: Duration = .milliseconds(250)
     /// The tallest rung iOS can decode: AVPlayer demuxes neither VP9 nor AV1, and YouTube stops
-    /// serving H.264 above 1080p in any case. The mini surface is bounded far lower by its own
-    /// layout (see `MiniPlayer`), which is a byte question rather than a decoder one.
+    /// serving H.264 above 1080p in any case. The mini surface is a byte question rather than a
+    /// decoder one, so it asks for a rung of its own (``AppModel/miniVideoDeck``) rather than
+    /// shrinking this one's frames.
     static let maxHeight = 720
+
+    /// This deck's own ceiling: the player's is 720, the mini bar's is 144.
+    let maxHeight: Int
+
+    init(maxHeight: Int = VideoDeck.maxHeight) {
+        self.maxHeight = maxHeight
+    }
 
     /// Whether a picture is up. Views read this to decide whether to open the video surface or
     /// leave the artwork in place.
@@ -67,7 +75,7 @@ final class VideoDeck {
         itemFailed = false
         isShowing = true
         do {
-            let stream = try await resolver.resolveVideo(song.videoId, maxHeight: Self.maxHeight)
+            let stream = try await resolver.resolveVideo(song.videoId, maxHeight: maxHeight)
             guard loadedVideoId == song.videoId else { return }
             videoHeight = stream.videoHeight
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: stream)))
@@ -85,7 +93,7 @@ final class VideoDeck {
     /// not name one.
     var qualityLabel: String {
         if let videoHeight { return "\(videoHeight)p" }
-        return "≤\(Self.maxHeight)p"
+        return "≤\(maxHeight)p"
     }
 
     func teardown() {

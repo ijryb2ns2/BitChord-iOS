@@ -90,6 +90,10 @@ final class AppModel {
     /// here because it outlives every screen that draws it — the mini player, the full screen and
     /// the landscape layout all read the same one.
     @ObservationIgnored let videoDeck = VideoDeck()
+    /// The mini bar's own deck, at 144p: the bar is sixty points wide, so the bytes the full screen
+    /// spends on 720 are spent on nothing there. Two decks rather than one because a single
+    /// `AVPlayer` can only hold one rendition — swapping it in place would blank the picture mid-song.
+    @ObservationIgnored let miniVideoDeck = VideoDeck(maxHeight: 144)
     @ObservationIgnored let karaoke = KaraokeController()
     /// YouTube's own streams (the StreamResolution walk) as a StreamResolving.
     @ObservationIgnored let youTubeStreams: YouTubeStreamResolving
@@ -279,6 +283,7 @@ final class AppModel {
         )
         youTubeStreams = YouTubeStreamResolving(resolver: streamResolver)
         videoDeck.attach(streamResolver)
+        miniVideoDeck.attach(streamResolver)
         sourceRegistry = SourceRegistry(environment: .live(
             settings: settings,
             youTubeSearch: InnerTubeSongSearch(repository: repository),
