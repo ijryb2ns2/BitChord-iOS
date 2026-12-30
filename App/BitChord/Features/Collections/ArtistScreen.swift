@@ -1,4 +1,5 @@
 import BitChordCore
+import Canvas
 import InnerTube
 import PlaybackQueue
 import SwiftUI
@@ -22,6 +23,24 @@ struct ArtistScreen: View {
     /// Whether the name has gone under the bar, read only by ``DetailBar``.
     @State private var bar = DetailBarState()
     @State private var activeShelf: HomeShelf?
+
+    /// The artist's own handwriting, when a signature server is named and answers with something
+    /// drawable. Nil is the ordinary case: no server, no signature, or an SVG-only strip.
+    @State private var signature: ArtistSignature?
+    private let signatureClient = ArtistSignatureClient()
+
+    /// Fetched once per artist page, keyed by the name the header shows. The client caches, so
+    /// revisiting a page costs nothing.
+    private func loadSignature() async {
+        guard let base = ArtistSignatureClient.effectiveBase(
+            enabled: settings.artistSignatureEnabled, raw: settings.artistSignatureBaseURL
+        ) else {
+            signature = nil
+            return
+        }
+        let found = await signatureClient.signature(for: page.title, base: base)
+        signature = found?.isDrawable == true ? found : nil
+    }
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -109,6 +128,7 @@ struct ArtistScreen: View {
             }
         }
         .collectionsListBottomInset()
+        .task(id: page.title) { await loadSignature() }
         .ignoresSafeArea(edges: .top)
     }
 
@@ -116,6 +136,19 @@ struct ArtistScreen: View {
         ZStack(alignment: .bottom) {
             DetailArtworkHeaderBackground(artwork: page.thumbnailUrl, palette: palette, artHeight: artHeight,
                                           reduceBlur: settings.reduceDynamicBlur)
+            VStack(spacing: 4) {
+            if let signature {
+                AsyncImage(url: signature.imageURL) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Color.clear
+                }
+                // Capped short and narrow: a signature reads as ink under the name, not as a
+                // second portrait. The strip's own aspect decides the width within that cap.
+                .frame(maxWidth: 240)
+                .frame(height: min(44, 240 / max(signature.aspect, 1)))
+                .accessibilityHidden(true)
+            }
             Text(page.title)
                 .font(CollectionsType.display)
                 .foregroundStyle(palette.onBackgroundColor)
@@ -130,6 +163,7 @@ struct ArtistScreen: View {
                 .padding(.bottom, 7)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("detail.title")
+            }
         }
     }
 
