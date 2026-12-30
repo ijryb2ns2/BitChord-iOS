@@ -15,11 +15,14 @@ import os
 ///  - YouTube captions and the YouTube Music Lyrics tab — keyed on the playing video.
 ///  - Genius — plain text, last resort.
 ///
-/// Every enabled source is asked *at the same time*, but their answers are taken in order:
-/// the loop awaits them one at a time in that sequence, so a lower-priority source finishing
-/// first never preempts one still pending ahead of it. Asked one after another instead, a
-/// miss on each source would cost its own round trip before the next was even tried, and a
-/// track with no lyrics anywhere would spend the best part of a minute finding that out.
+/// Every enabled source is asked *at the same time*, and the first usable answer is shown
+/// without waiting for the ones ahead of it to finish: after one is in hand the lookup waits a
+/// short, rank-dependent grace — about a second — for a higher-priority source that is merely
+/// a little slower, and no longer at all once that source is known to be a miss. Priority still
+/// decides who wins a tie, so a fast top source is unaffected; what stops happening is a top
+/// host timing out for six seconds while three databases behind it already had the words.
+/// Asked one after another instead, a miss on each source would cost its own round trip before
+/// the next was even tried.
 ///
 /// A word-timed answer wins outright. Failing that, a line-timed one is taken from the
 /// highest-priority source that had it — better a whole line lighting up in sync than the
@@ -48,7 +51,46 @@ public final class LyricsRepository: Sendable {
     /// knowing the recording makes every match better, but not knowing it only puts things
     /// back where they were a release ago, and a lyrics panel sitting empty because one host
     /// is having a slow morning is a worse failure than a fuzzy match.
-    static let identifyTimeout: TimeInterval = 2.5
+    static let identifyTimeout: TimeInterval = 1.5
+
+    /// Ceiling on a lookup where nothing has answered at all: after this the panel says it has no
+    /// lyrics rather than leaving the spinner up for sources that are each timing out separately.
+    static let lookupCeiling: TimeInterval = 8
+
+    /// Ceiling on one source's whole attempt. Providers bound each request themselves; this bounds
+    /// the ones that make several, so a host that answers slowly can't hold the panel indefinitely.
+    static let sourceDeadline: TimeInterval = 10
+
+    /// The sources that can match on an ISRC, and so wait for one before starting.
+    static let isrcSources: Set<LyricsSource> = [.biniLyrics, .betterLyrics, .betterLyricsPortato]
+
+    /// How long a chosen answer waits for a higher-priority one that is still in flight, by how
+    /// good the chosen answer already is. Word timings need almost nothing — only another catalogued
+    /// recording would do better — while a plain answer is worth spending a moment on in case a
+    /// timed one is a beat behind. With syllable priority on, a merely line-timed answer is a fallback
+    /// the listener asked us to look past, so it waits appreciably longer for a word-timed one.
+    static func patience(rank: Int, prioritizeSyllableSync: Bool) -> TimeInterval {
+        switch rank {
+        case 3: return 0.5
+        case 2: return prioritizeSyllableSync ? 3.0 : 0.7
+        case 1: return 0.8
+        default: return 1.2
+        }
+    }
+
+    /// How good an answer is: word timings, then line timings, then plain words, then a model's
+    /// guessed timings.
+    static func rank(of result: LyricsResult) -> Int {
+        if result.isWordSynced { return 3 }
+        if result.machineTimed { return 0 }
+        if result.isTimed { return 2 }
+        return 1
+    }
+
+    static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1.0e18
+    }
 
     private let providers: [LyricsSource: any LyricsProvider]
     private let identifier: (any LyricsRecordingIdentifier)?
@@ -158,67 +200,151 @@ public final class LyricsRepository: Sendable {
             album: track.album
         )
 
-        // Settled before anyone is asked for words. What the caller knows beats what we
-        // worked out last time, and both beat asking again.
+        // The recording, where the caller or an earlier lookup already named it, and the key it is
+        // remembered under: the video at the length it was matched at.
         let recording = LyricsISRCMemory.key(videoId: track.videoId, durationMs: track.durationMs)
-        let known = track.isrc.flatMap { $0.kIsBlank ? nil : $0 } ?? recordings[recording]
-        if let known {
+        let remembered = recordings[recording]
+        let callerKnows = track.isrc.flatMap { $0.kIsBlank ? nil : $0 }
+
+        // Settled *alongside* the words rather than ahead of them. The identification is one more
+        // round trip to BiniLyrics, and making every source wait on it pays for that latency twice:
+        // only the sources that can consume an ISRC wait for it, the rest start at once, and a
+        // timeout on it costs the Apple-side matches their recording, not the whole panel its lines.
+        let isrcLookup: Task<String?, Never>?
+        if let known = callerKnows ?? remembered {
             request.isrc = known
+            isrcLookup = nil
         } else if sequence.contains(.biniLyrics), let identifier {
             let identifyRequest = request
-            let identified = try? await withLyricsDeadline(Self.identifyTimeout) {
-                try await identifier.identify(identifyRequest)
+            let memory = recordings
+            let key = recording
+            isrcLookup = Task {
+                let identified = (try? await withLyricsDeadline(Self.identifyTimeout) {
+                    try await identifier.identify(identifyRequest)
+                }) ?? nil
+                guard let identified, !identified.kIsBlank else { return nil }
+                memory[key] = identified
+                return identified
             }
-            if let identified = identified ?? nil, !identified.kIsBlank {
-                recordings[recording] = identified
-                request.isrc = identified
-            }
+        } else {
+            isrcLookup = nil
         }
 
-        let bag = LyricsTaskBag()
         let started = request
-        let launch: @Sendable (LyricsSource) -> Task<LyricsResult?, Never> = { [self] source in
-            Task { await self.attempt(source, request: started, onEvent: onEvent) }
-        }
-        // Genius is a plain text web scraper. To preserve bandwidth and avoid rate limits, it
-        // starts lazily and is only contacted if every higher-priority source missed.
-        for source in sequence where source != .genius {
-            bag.insert(source, launch(source))
-        }
+        let geniusIndex = sequence.firstIndex(of: .genius)
 
-        return await withTaskCancellationHandler {
-            var lineSynced: LyricsResult?
-            var machineTimed: LyricsResult?
-            var winner: LyricsResult?
-            for source in sequence {
-                if Task.isCancelled { break }
-                // Already holding a line-synced, plain or model-timed answer: Genius has nothing to add.
-                if (lineSynced != nil || machineTimed != nil) && source == .genius { continue }
-                let task = bag.task(for: source) ?? bag.insert(source, launch(source))
-                guard let found = await task.value else { continue }
-                if found.machineTimed {
-                    if machineTimed == nil { machineTimed = found }
-                    continue
+        // The race, as it happens. Every source is asked at once and each answer is judged on
+        // arrival, but priority still decides ties: once something usable is in hand the lookup
+        // waits a short, rank-dependent grace for a higher-priority source before taking it, and
+        // takes it at once when nothing ahead of it is still outstanding. What this replaces is
+        // waiting the *whole* sequence in order, where a top source timing out after six seconds
+        // held back an answer LRCLIB had given up in half a second.
+        return await withTaskGroup(of: LyricsRaceEvent.self, returning: LyricsResult?.self) { group in
+            for index in sequence.indices where sequence[index] != .genius {
+                let source = sequence[index]
+                group.addTask { [self] in
+                    .answer(index, await race(source, request: started,
+                                              isrcLookup: Self.isrcSources.contains(source) ? isrcLookup : nil,
+                                              onEvent: onEvent))
                 }
-                if found.isWordSynced {
-                    winner = found
-                    break
-                }
-                if !prioritizeSyllableSync && found.isTimed {
-                    winner = found
-                    break
-                }
-                // A plain answer held as the fallback gives way to a timed one behind it.
-                if lineSynced == nil || (found.isTimed && lineSynced?.isTimed == false) { lineSynced = found }
             }
-            // Whoever lost the race is no longer worth waiting on — but is waited for, so
-            // their cancellation is reported before this returns.
-            await bag.cancelAndDrain()
-            // Timing a person made, then a model's, then words with no timing at all.
-            return winner ?? lineSynced.flatMap { $0.isTimed ? $0 : nil } ?? machineTimed ?? lineSynced
-        } onCancel: {
-            bag.cancelAll()
+
+            var best: LyricsBest?
+            var reported: Set<Int> = []
+            var deadline: ContinuousClock.Instant?
+            var othersLeft = sequence.indices.filter { sequence[$0] != .genius }.count
+            var geniusStarted = geniusIndex == nil
+            var armed = false
+            var pendingProviders = othersLeft
+
+            let higherPending: (Int) -> Bool = { index in
+                (0..<index).contains { position in
+                    if let geniusIndex, position == geniusIndex { return false }
+                    return !reported.contains(position)
+                }
+            }
+
+            raceLoop: while true {
+                let now = ContinuousClock.now
+                var wait = Self.lookupCeiling
+                if let deadline {
+                    guard deadline > now else { break raceLoop }
+                    wait = Self.seconds(deadline - now)
+                }
+                if !armed {
+                    armed = true
+                    let sleepFor = wait
+                    group.addTask {
+                        try? await Task.sleep(for: .seconds(sleepFor))
+                        return .tick
+                    }
+                }
+                guard !Task.isCancelled, let event = await group.next() else { break raceLoop }
+                armed = false
+                switch event {
+                case .tick:
+                    // A tick from a deadline that has since moved on is not the one we wait for.
+                    if let deadline, ContinuousClock.now < deadline { continue }
+                    if let best {
+                        group.cancelAll()
+                        return best.result
+                    }
+                    // Nothing has answered inside the ceiling: a miss, reported now rather than
+                    // after every source has timed out on its own.
+                    group.cancelAll()
+                    return nil
+                case let .answer(index, found):
+                    reported.insert(index)
+                    pendingProviders -= 1
+                    if sequence[index] != .genius { othersLeft -= 1 }
+                    if let found {
+                        let rank = Self.rank(of: found)
+                        let improves = best.map { rank > $0.rank || (rank == $0.rank && index < $0.index) } ?? true
+                        if improves {
+                            best = LyricsBest(index: index, rank: rank, result: found)
+                            let patience = Self.patience(rank: rank, prioritizeSyllableSync: prioritizeSyllableSync)
+                            let proposed = ContinuousClock.now + .seconds(patience)
+                            deadline = deadline.map { min($0, proposed) } ?? proposed
+                        }
+                    }
+                    // Nothing still outstanding ahead of the best answer can beat it: take it.
+                    if let best, !higherPending(best.index) {
+                        group.cancelAll()
+                        return best.result
+                    }
+                    if pendingProviders == 0 {
+                        group.cancelAll()
+                        return best?.result
+                    }
+                    if best == nil, othersLeft == 0, !geniusStarted, let index = geniusIndex {
+                        geniusStarted = true
+                        pendingProviders += 1
+                        let source = sequence[index]
+                        group.addTask { [self] in
+                            .answer(index, await race(source, request: started, isrcLookup: nil, onEvent: onEvent))
+                        }
+                    }
+                }
+            }
+            group.cancelAll()
+            return best?.result
         }
+    }
+
+    /// One source's attempt with its share of the budget: a hard ceiling on the whole attempt
+    /// (some providers make two or three requests), and an ISRC when this is a source that can use
+    /// one and one is still being worked out.
+    private func race(
+        _ source: LyricsSource,
+        request: LyricsProviderRequest,
+        isrcLookup: Task<String?, Never>?,
+        onEvent: (@Sendable (LyricsProviderEvent) async -> Void)?
+    ) async -> LyricsResult? {
+        var request = request
+        if let isrcLookup, let isrc = await isrcLookup.value, !isrc.kIsBlank { request.isrc = isrc }
+        return (try? await withLyricsDeadline(Self.sourceDeadline) {
+            await self.attempt(source, request: request, onEvent: onEvent)
+        }) ?? nil
     }
 
     /// One provider's attempt, reported as it goes.
@@ -325,27 +451,15 @@ final class LyricsISRCMemory: Sendable {
     }
 }
 
-/// The race's provider tasks, cancellable from a cancellation handler.
-private final class LyricsTaskBag: Sendable {
-    private let tasks = OSAllocatedUnfairLock(initialState: [(LyricsSource, Task<LyricsResult?, Never>)]())
+/// What the race reports back: one source's final answer (nil for a miss), or a deadline passing.
+private enum LyricsRaceEvent: Sendable {
+    case answer(Int, LyricsResult?)
+    case tick
+}
 
-    @discardableResult
-    func insert(_ source: LyricsSource, _ task: Task<LyricsResult?, Never>) -> Task<LyricsResult?, Never> {
-        tasks.withLock { $0.append((source, task)) }
-        return task
-    }
-
-    func task(for source: LyricsSource) -> Task<LyricsResult?, Never>? {
-        tasks.withLock { list in list.first { $0.0 == source }?.1 }
-    }
-
-    func cancelAll() {
-        tasks.withLock { list in list.forEach { $0.1.cancel() } }
-    }
-
-    func cancelAndDrain() async {
-        let all = tasks.withLock { list in list.map(\.1) }
-        all.forEach { $0.cancel() }
-        for task in all { _ = await task.value }
-    }
+/// The best answer so far, by how good it is and then by the user's priority order.
+private struct LyricsBest {
+    let index: Int
+    let rank: Int
+    let result: LyricsResult
 }

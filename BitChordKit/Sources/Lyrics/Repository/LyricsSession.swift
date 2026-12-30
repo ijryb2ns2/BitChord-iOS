@@ -175,6 +175,17 @@ public final class LyricsSession {
                 if found.contains(where: { $0.timeMs > 0 }) { return }
                 embeddedPlain = found
             }
+            // A song heard before shows its lines at once. They were found for this same video last
+            // time and are on the device already: making the panel wait for the race to agree is a
+            // second of nothing on screen for an answer it is about to be handed anyway. The fresh
+            // answer replaces them when it lands; a fresh miss leaves them where they are.
+            var shownFromDisk: LyricsResult?
+            if let self, self.generation == generation, self.lines == nil, let store = repository.store,
+               let saved = store.load(track.videoId), sources.contains(saved.source), !saved.lines.isInstrumentalNotice {
+                self.lines = saved.lines
+                self.source = saved.source
+                shownFromDisk = saved
+            }
             if track.durationMs <= 0 {
                 // Duration arrives a beat after the track does; wait for it.
                 if let self, self.generation == generation { self.loadedFor = nil }
@@ -186,6 +197,14 @@ public final class LyricsSession {
             // the listener picked by hand, displaces them.
             let selected = self.selectedSource.flatMap { self.results[$0] }
                 ?? found.flatMap { embeddedPlain == nil || $0.isTimed ? $0 : nil }
+            // What was on the device keeps its place unless what came back is at least as good:
+            // a timed memory is not overwritten by an untimed fresh answer, and no answer at all
+            // does not wipe it.
+            if let shownFromDisk, self.selectedSource == nil,
+               selected == nil || (shownFromDisk.isTimed && selected?.isTimed == false) {
+                self.isChecked = true
+                return
+            }
             self.lines = selected?.lines ?? embeddedPlain
             self.source = selected?.source
             self.isChecked = true
