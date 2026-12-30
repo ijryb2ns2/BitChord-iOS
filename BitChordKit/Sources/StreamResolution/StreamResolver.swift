@@ -65,6 +65,12 @@ public actor StreamResolver {
     private var unplayable: [String: Verdict] = [:]
     /// One walk per videoId at a time.
     private var inFlight: [String: SharedWalk<ResolvedYouTubeStream>] = [:]
+    /// Video rungs already resolved, by videoId and height. The picture is asked for four times
+    /// in a normal listen — 144p for the first frame, the wanted rung behind it, once per quality
+    /// change, and once more every time the listener toggles back to the video cut. Each ask was
+    /// a fresh player round trip plus a search through the catalog, which is the delay between
+    /// pressing the video version and seeing a frame.
+    private var videoRecent: [String: Remembered] = [:]
 
     /// Enough for the queue in hand; this is a latency cache, not a store.
     static let maxRemembered = 32
@@ -279,19 +285,42 @@ public actor StreamResolver {
         // 480p would have played.
         var heights = [maxHeight]
         for rung in [1080, 720, 480, 360, 240, 144] where rung < maxHeight { heights.append(rung) }
+        // Anything asked for in the last twenty minutes is still live: Google's URLs outlast a
+        // track. Remembered per rung, since 144p and 720p are different URLs.
+        for height in heights {
+            if let hit = videoRecent["\(videoId)@\(height)"],
+               now().timeIntervalSince(hit.at) < configuration.urlTTL {
+                return hit.stream
+            }
+        }
         var lastError: Error = StreamResolutionError.noPlayableStream(detail: "no client offered a video ladder")
         for height in heights {
             var skip: Set<String> = []
             for _ in 0..<max(1, configuration.catalog.count) {
                 switch await extractor.extract(videoId: videoId, selection: .video(maxHeight: height), skip: skip) {
                 case .networkBlocked(let error): throw error
-                case .found(let found): return found.resolved
+                case .found(let found):
+                    rememberVideo(found.resolved, videoId: videoId, height: height)
+                    return found.resolved
                 case .exhausted(_, _, let detail, _):
                     lastError = StreamResolutionError.noPlayableStream(detail: detail)
                 }
             }
         }
         throw lastError
+    }
+
+    /// Keep a video rung for the next ask, dropping the oldest once there are more than the
+    /// track count allows.
+    private func rememberVideo(_ stream: ResolvedYouTubeStream, videoId: String, height: Int) {
+        for (key, hit) in Array(videoRecent) where now().timeIntervalSince(hit.at) >= configuration.urlTTL {
+            videoRecent.removeValue(forKey: key)
+        }
+        videoRecent["\(videoId)@\(height)"] = Remembered(stream: stream, at: now())
+        while videoRecent.count > Self.maxRemembered * 2 {
+            guard let oldest = videoRecent.min(by: { $0.value.at < $1.value.at })?.key else { break }
+            videoRecent.removeValue(forKey: oldest)
+        }
     }
 
     // MARK: - Walk
