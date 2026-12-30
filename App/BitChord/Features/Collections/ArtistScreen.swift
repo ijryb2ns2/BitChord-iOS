@@ -27,6 +27,9 @@ struct ArtistScreen: View {
     /// The artist's own handwriting, when a signature server is named and answers with something
     /// drawable. Nil is the ordinary case: no server, no signature, or an SVG-only strip.
     @State private var signature: ArtistSignature?
+    /// Apple Music's own header for this artist — picture, lettering, looping clip — when the page
+    /// answered with one. Nil is the ordinary case offline and for artists Apple doesn't catalogue.
+    @State private var appleArt: AppleArtistArt?
     private let signatureClient = ArtistSignatureClient()
 
     /// Fetched once per artist page, keyed by the name the header shows. The client caches, so
@@ -142,7 +145,10 @@ struct ArtistScreen: View {
             }
         }
         .collectionsListBottomInset()
-        .task(id: page.title) { await loadSignature() }
+        .task(id: page.title) {
+            await loadSignature()
+            appleArt = await AppleArtistArtLoader.shared.art(for: page.title)
+        }
         .ignoresSafeArea(edges: .top)
     }
 
@@ -162,6 +168,17 @@ struct ArtistScreen: View {
                 .frame(maxWidth: 240)
                 .frame(height: min(44, 240 / max(signature.aspect, 1)))
                 .accessibilityHidden(true)
+            } else if let logo = appleArt?.logoUrl, let url = URL(string: logo) {
+                // Apple's own transparent title artwork, drawn where the name would be — the same
+                // picture the desktop draws over its hero.
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Color.clear
+                }
+                .aspectRatio(CGFloat(appleArt?.logoAspect ?? 1), contentMode: .fit)
+                .frame(maxWidth: 260, maxHeight: 52)
+                .accessibilityLabel(page.title)
             }
             Text(page.title)
                 .font(CollectionsType.display)
@@ -191,15 +208,22 @@ struct ArtistScreen: View {
         // PC's banner is 1165×604 and its frame is bounded: 340pt at the smallest, 704pt or 82%
         // of the window at the tallest.
         let height = min(max(width / (1165.0 / 604.0), 340), min(704, viewport * 0.82))
+        let heroPhoto = appleArt?.heroUrl ?? page.thumbnailUrl
+        let motion = appleArt?.motionUrl.flatMap(URL.init(string:))
         return ZStack(alignment: .bottom) {
             Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .overlay {
-                    AsyncImage(url: URL(string: page.thumbnailUrl ?? "")) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        palette.backgroundColor
+                    if let motion {
+                        // Apple's Mac/TV header loop, the thing the desktop plays instead of a still.
+                        AppleArtistHeroVideo(url: motion)
+                    } else {
+                        AsyncImage(url: URL(string: heroPhoto ?? "")) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            palette.backgroundColor
+                        }
                     }
                 }
                 .clipped()
@@ -218,13 +242,24 @@ struct ArtistScreen: View {
             .allowsHitTesting(false)
 
             VStack(spacing: 10) {
-                Text(page.title)
-                    .font(CollectionsType.display)
-                    .foregroundStyle(palette.onBackgroundColor)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.6)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
+                if let logo = appleArt?.logoUrl, let url = URL(string: logo) {
+                    AsyncImage(url: url) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        Color.clear
+                    }
+                    .aspectRatio(CGFloat(appleArt?.logoAspect ?? 1), contentMode: .fit)
+                    .frame(maxWidth: min(width * 0.56, 560), maxHeight: 120)
+                    .accessibilityLabel(page.title)
+                } else {
+                    Text(page.title)
+                        .font(CollectionsType.display)
+                        .foregroundStyle(palette.onBackgroundColor)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if let audience = audienceLine(page) {
                     Text(audience)
                         .font(CollectionsType.label)
