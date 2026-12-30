@@ -18,6 +18,7 @@
 //
 
 import Foundation
+import Playback
 
 public enum MixStyleID: String, CaseIterable, Sendable {
     case seam, crossfade, softLanding = "soft-landing", filterHandover = "filter-handover"

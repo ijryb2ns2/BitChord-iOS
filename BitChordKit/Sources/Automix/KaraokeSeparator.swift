@@ -136,7 +136,7 @@ public actor KaraokeSeparator {
             let span = Double(total)
             progress(min(0.95, 0.05 + 0.9 * Double(start) / span))
 
-            guard let spectrogram = ComplexSTFT.forward(left: left, right: right), spectrogram.frames <= VocalTracker.fixedFrames
+            guard let spectrogram = ComplexSTFT.forward(left: left, right: right, sampleRate: pcm.sampleRate), spectrogram.frames <= VocalTracker.fixedFrames
             else { throw KaraokeError.modelUnavailable }
 
             guard let mask = tracker.mask(left: left, right: right, sampleRate: pcm.sampleRate) else {
@@ -220,7 +220,7 @@ public actor KaraokeSeparator {
         guard frames > 0 else { throw KaraokeError.undecodable }
 
         let writer = AVAssetWriter(contentType: .mpeg4Movie)
-        writer.outputFileTypeProfile = .mpeg4Apple
+        writer.outputFileTypeProfile = AVFileTypeProfile(rawValue: "com.apple.m4a-audio")
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: sampleRate,

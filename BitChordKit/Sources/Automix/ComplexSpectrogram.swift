@@ -54,7 +54,7 @@ public enum ComplexSTFT {
     }
 
     /// The complex frames of both channels, or nil when there is nothing to transform.
-    public static func forward(left: [Float], right: [Float], sampleRate: Double = VocalSpectrogram.sampleRate) -> ComplexSpectrogram? {
+    public static func forward(left: [Float], right: [Float], sampleRate: Double) -> ComplexSpectrogram? {
         guard !left.isEmpty, left.count == right.count else { return nil }
         let size = VocalSpectrogram.fftSize
         let hop = VocalSpectrogram.hop
