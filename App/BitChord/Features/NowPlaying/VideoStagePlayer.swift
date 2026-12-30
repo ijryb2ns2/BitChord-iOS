@@ -69,10 +69,43 @@ struct VideoStagePlayer: View {
         StagePicture(player: app.videoDeck.player, inset: pane == .queue ? 26 : 0,
                      rounded: pane == .queue)
             .overlay(alignment: .bottom) {
-                if !immersive, pane != .queue {
-                    controls
-                        .frame(width: max(0, min(1080, size.width - (compact ? 48 : 80))))
-                        .padding(.bottom, compact ? 12 : 26)
+                if !immersive {
+                    VStack(spacing: compact ? 6 : 10) {
+                        if pane != .queue {
+                            controls
+                                .frame(width: max(0, min(1080, size.width - (compact ? 48 : 80))))
+                        }
+                        // The two corners the PC keeps in every state: the lyrics on the left,
+                        // the sound and the autoplay list on the right.
+                        HStack(spacing: 22) {
+                            Button {
+                                withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() }
+                            } label: {
+                                Image(systemName: AppSymbol.lyrics)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(model.panes.lyricsOpen ? Color.accentColor : .white)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(model.panes.lyricsOpen ? L10n.closeLyrics : L10n.openLyrics)
+                            Spacer(minLength: 0)
+                            Button { model.sheet = .output } label: {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.upNext)
+                            Button { player.toggleAutoplay() } label: {
+                                Image(systemName: AppSymbol.infinity)
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(player.isAutoplayEnabled ? Color.accentColor : .white.opacity(0.75))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.autoplay)
+                        }
+                        .padding(.horizontal, compact ? 22 : 34)
+                        .padding(.bottom, compact ? 8 : 14)
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -112,11 +145,10 @@ struct VideoStagePlayer: View {
                     router.nowPlaying.close()
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.black.opacity(0.45)))
-                        .contentShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, compact ? 14 : 24)
