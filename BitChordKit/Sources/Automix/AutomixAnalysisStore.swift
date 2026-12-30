@@ -73,6 +73,13 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
 
     /// Reads `trackId`'s stored analysis, or nil when there isn't one.
     public func load(_ trackId: String) -> TrackAnalysis? {
+        loadEntry(trackId)?.analysis
+    }
+
+    /// The stored analysis and whether it was a head-only pass. A provisional entry is handed back
+    /// because it is what the incoming side of a transition needs, and it says so, so the whole-track
+    /// pass is still queued behind it rather than skipped as already done.
+    public func loadEntry(_ trackId: String) -> (analysis: TrackAnalysis, provisional: Bool)? {
         if trackId.isBlank { return nil }
         lock.lock()
         let knownAbsent = known[trackId] == false
@@ -91,7 +98,7 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
             guard stored.version == Self.schemaVersion else {
                 throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "schema \(stored.version)"])
             }
-            return stored.toAnalysis(trackId: trackId)
+            return (stored.toAnalysis(trackId: trackId), stored.provisional ?? false)
         } catch {
             // A half-written or outdated file is worth exactly nothing and costs a re-analysis to
             // replace, so it goes rather than being returned as a partly-filled result.
@@ -105,11 +112,13 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
     /// Stores `analysis`. Silently does nothing for a result with no usable tempo: a failure is
     /// cheap to rediscover and worth rediscovering, since the reason for it is usually missing
     /// bytes rather than the track itself.
-    public func save(_ trackId: String, _ analysis: TrackAnalysis) {
+    public func save(_ trackId: String, _ analysis: TrackAnalysis, provisional: Bool = false) {
         if trackId.isBlank || !analysis.isUsable { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Stored(analysis))
+            var stored = Stored(analysis)
+            stored.provisional = provisional
+            let data = try JSONEncoder().encode(stored)
             // Written aside and renamed, so a kill mid-write leaves the old entry rather than a
             // truncated one.
             try data.write(to: fileURL(for: trackId), options: .atomic)
@@ -188,6 +197,10 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
         var lowEnergyCurve: [StoredEnergy] = []
         var vocalActivityMask: [Double] = []
         var vocalProbability = 0.0
+        /// True when this entry came from a head-only pass: usable for the incoming side of a
+        /// transition, not yet a whole track. Kept on disk so reopening a track that was heard
+        /// once is instant instead of re-earning its tempo from bytes again.
+        var provisional: Bool?
 
         init(_ analysis: TrackAnalysis) {
             duration = analysis.duration
@@ -238,6 +251,7 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
             energyCurve = try c.decodeIfPresent([StoredEnergy].self, forKey: .energyCurve) ?? []
             lowEnergyCurve = try c.decodeIfPresent([StoredEnergy].self, forKey: .lowEnergyCurve) ?? []
             vocalActivityMask = try c.decodeIfPresent([Double].self, forKey: .vocalActivityMask) ?? []
+            provisional = try c.decodeIfPresent(Bool.self, forKey: .provisional)
             vocalProbability = try c.decodeIfPresent(Double.self, forKey: .vocalProbability) ?? 0
         }
 

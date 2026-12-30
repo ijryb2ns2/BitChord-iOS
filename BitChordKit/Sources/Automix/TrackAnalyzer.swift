@@ -323,6 +323,9 @@ public final class TrackAnalyzer: @unchecked Sendable {
                 provisional.insert(trackId)
                 results[trackId] = head
             }
+            // And stored as provisional: a track heard once should not have to earn its tempo
+            // again on the next launch, which is the wait the listener actually notices.
+            store?.save(trackId, head, provisional: true)
         }
     }
 
@@ -334,10 +337,14 @@ public final class TrackAnalyzer: @unchecked Sendable {
         }
         guard first, let store else { return }
         jobs.enqueue { [self] in
-            guard let stored = store.load(trackId) else { return }
-            Self.logger.debug("Restored analysis for \(trackId, privacy: .public): bpm=\(stored.bpm) conf=\(stored.beatConfidence)")
+            guard let stored = store.loadEntry(trackId) else { return }
+            Self.logger.debug("Restored analysis for \(trackId, privacy: .public): bpm=\(stored.analysis.bpm) conf=\(stored.analysis.beatConfidence) provisional=\(stored.provisional)")
             withLock {
-                if results[trackId] == nil { results[trackId] = stored }
+                guard results[trackId] == nil else { return }
+                results[trackId] = stored.analysis
+                // A head-only entry is a placeholder that the whole-track pass still has to
+                // replace, so it is flagged exactly as one measured this session would be.
+                if stored.provisional { provisional.insert(trackId) }
             }
         }
     }

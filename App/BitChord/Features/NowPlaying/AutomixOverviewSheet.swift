@@ -140,6 +140,8 @@ struct AutomixOverviewFile: Decodable {
     var lowEnergyCurve: [Sample]?
     var vocalActivityMask: [Double]?
     var vocalProbability: Double?
+    /// True when the entry came from a head-only pass: tempo and entry anchors only.
+    var provisional: Bool?
 
     struct Cue: Decodable {
         var time: Double?
@@ -198,8 +200,14 @@ extension AutomixOverviewFile {
     var sections: [Section] {
         var sections: [Section] = []
 
+        let state: String
+        if provisional == true {
+            state = "Head only — tempo and entry measured"
+        } else {
+            state = isMeasured ? "Measured" : "Measured without a tempo"
+        }
         sections.append(Section(title: "Analysis", rows: [
-            Row(label: "State", value: isMeasured ? "Measured" : "Measured without a tempo"),
+            Row(label: "State", value: state),
             Row(label: "Track length", value: Self.time(duration ?? 0)),
             Row(label: "Stored entry", value: "schema \(version ?? Self.schemaVersion)")
         ]))
