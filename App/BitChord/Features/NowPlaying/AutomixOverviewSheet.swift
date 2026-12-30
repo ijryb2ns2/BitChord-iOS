@@ -70,6 +70,9 @@ struct AutomixOverviewSheet: View {
     private var content: some View {
         if let overview {
             VStack(alignment: .leading, spacing: 18) {
+                AutomixWaveformView(overview: overview)
+                    .frame(height: 96)
+                    .accessibilityHidden(true)
                 ForEach(overview.sections) { section in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(section.title)
@@ -292,5 +295,92 @@ extension AutomixOverviewFile {
         guard seconds.isFinite, seconds >= 0 else { return "—" }
         let total = Int(seconds.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// The stored curves, drawn: the energy the planner reads, the low band under it, where a vocal was
+/// measured, and the anchors a transition would use.
+///
+/// These are the analyzer's own samples — not a redrawn envelope. A waveform here that came from
+/// anything else would be a prettier lie: the point of this panel is to check what the planner sees.
+struct AutomixWaveformView: View {
+    let overview: AutomixOverviewFile
+
+    private var duration: Double {
+        if let value = overview.duration, value > 0 { return value }
+        return overview.energyCurve?.last?.time ?? 0
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            guard duration > 0 else { return }
+            let energy = overview.energyCurve ?? []
+            let low = overview.lowEnergyCurve ?? []
+            let mask = overview.vocalActivityMask ?? []
+
+            // Normalised to the loudest sample so a quiet master still fills the box.
+            let peak = max(energy.compactMap { $0.energy }.max() ?? 1, 0.0001)
+            let middle = size.height * 0.5
+            let band = size.height * 0.38
+
+            func x(_ time: Double) -> CGFloat { CGFloat(min(max(time / duration, 0), 1)) * size.width }
+
+            if !mask.isEmpty, mask.count == energy.count {
+                for (index, value) in mask.enumerated() where value >= 0.5 {
+                    guard index < energy.count, let time = energy[index].time else { continue }
+                    let step = max(size.width / CGFloat(energy.count), 0.5)
+                    let rect = CGRect(x: x(time), y: 0, width: step, height: size.height * 0.12)
+                    context.fill(Path { $0.addRect(rect) }, with: .color(.white.opacity(0.16)))
+                }
+            }
+
+            if !low.isEmpty {
+                var path = Path()
+                for (index, sample) in low.enumerated() {
+                    guard let time = sample.time else { continue }
+                    let height = CGFloat((sample.energy ?? 0) / peak) * band
+                    let point = CGPoint(x: x(time), y: middle + height)
+                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                context.stroke(path, with: .color(.white.opacity(0.22)), lineWidth: 1)
+            }
+
+            if !energy.isEmpty {
+                var top = Path()
+                var bottom = Path()
+                for (index, sample) in energy.enumerated() {
+                    guard let time = sample.time else { continue }
+                    let height = CGFloat((sample.energy ?? 0) / peak) * band
+                    let up = CGPoint(x: x(time), y: middle - height)
+                    let down = CGPoint(x: x(time), y: middle + height)
+                    if index == 0 {
+                        top.move(to: up)
+                        bottom.move(to: down)
+                    } else {
+                        top.addLine(to: up)
+                        bottom.addLine(to: down)
+                    }
+                }
+                context.fill(top, with: .color(.white.opacity(0.55)))
+                context.fill(bottom, with: .color(.white.opacity(0.35)))
+            }
+
+            // The anchors, each a hairline with a label-free tick — the numbers are in the rows.
+            let marks: [(Double?, Color)] = [
+                (overview.introEndTime, .white.opacity(0.28)),
+                (overview.outroStartTime, .white.opacity(0.28)),
+                (overview.mixInTime, .orange.opacity(0.85)),
+                (overview.mixOutTime, .orange.opacity(0.85))
+            ]
+            for (time, colour) in marks {
+                guard let time, time > 0, time <= duration else { continue }
+                let lineX = x(time)
+                context.stroke(
+                    Path { $0.addRect(CGRect(x: lineX, y: 0, width: 1, height: size.height)) },
+                    with: .color(colour), lineWidth: 1
+                )
+            }
+        }
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 }
