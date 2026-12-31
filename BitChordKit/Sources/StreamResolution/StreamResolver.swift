@@ -470,7 +470,9 @@ public actor StreamResolver {
                 let ms = Int(now().timeIntervalSince(started) * 1000)
                 if verdict == .ok {
                     await extractor.noteProbe(profileId: found.profileId, ok: true)
-                    streamLog.debug("resolved video \(videoId, privacy: .public) via \(found.profileId, privacy: .public) \(video.width)x\(video.height) in \(ms)ms")
+                    let width = video.width.map(String.init) ?? "?"
+                    let height = video.height.map(String.init) ?? "?"
+                    streamLog.debug("resolved video \(videoId, privacy: .public) via \(found.profileId, privacy: .public) \(width)x\(height) in \(ms)ms")
                     return video
                 }
                 if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
