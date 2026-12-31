@@ -401,9 +401,9 @@ public final class YTMusicRepository: Sendable {
         guard let first = queries.first else { return [] }
         let remaining = Array(queries.dropFirst())
 
-        func fallbackPages() async -> [VersionSearchPage] {
+        func fallbackPages() async throws -> [VersionSearchPage] {
             guard !remaining.isEmpty else { return [] }
-            return await withTaskGroup(of: VersionSearchPage.self) { group in
+            return try await withTaskGroup(of: VersionSearchPage.self) { group in
                 for query in remaining {
                     group.addTask {
                         do {
@@ -438,11 +438,15 @@ public final class YTMusicRepository: Sendable {
         do {
             let results = try await search(query: first, filter: filter)
             let firstPage = VersionSearchPage.success(query: first, candidates: candidate(results))
-            return [firstPage] + await fallbackPages()
+            var pages = [firstPage]
+            pages.append(contentsOf: try await fallbackPages())
+            return pages
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            return [.failure(query: first)] + await fallbackPages()
+            var pages = [VersionSearchPage.failure(query: first)]
+            pages.append(contentsOf: try await fallbackPages())
+            return pages
         }
     }
 

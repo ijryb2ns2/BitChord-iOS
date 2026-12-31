@@ -221,7 +221,7 @@ public enum TrackMatcher {
     }
 
     /// Whether `candidate` states a runtime within `seconds` of `target`'s. Both halves are
-    /// requirements: an unstated runtime is not a near miss, it's a candidate that can't be checked.
+    /// requirements: an unstated runtime is not a near miss, it is a candidate that can't be checked.
     public static func withinSeconds(_ candidate: Song, _ target: Target, _ seconds: Int) -> Bool {
         guard let wanted = target.durationSec, let got = secondsOf(candidate.durationText) else { return false }
         return abs(wanted - got) <= seconds
@@ -590,7 +590,7 @@ public enum TrackMatcher {
     private static let bracketPasses = 3
     private static let dashPasses = 3
 
-    private static let bracketed = Pattern(#"[(\[]([^()\[\]]*)[)\]]"#)
+    private static let bracketed = Pattern(#"[\(\[]([^()\[\]]*)[)\]]"#)
     // U+3000 is the ideographic space Japanese titles use; U+FF0D a full-width hyphen.
     private static let dash = Pattern(#"[\s　]+[-–—|－]+[\s　]+"#)
     private static let featuring = Pattern(#"\b(feat|ft|featuring|with)\b.*"#)
