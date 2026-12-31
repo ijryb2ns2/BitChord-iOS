@@ -3,272 +3,213 @@ import Playback
 import PlaybackQueue
 import SwiftUI
 
+/// The player in a landscape window — a phone on its side, or a tablet (ports
+/// ui/player/LandscapePlayer.kt).
+///
+/// Two columns of equal width. The left one is the same in every state: the sleeve, and under it
+/// the lyrics / output / queue row — the controls for which of three things the right column
+/// shows. The right one is that thing: the credits and transport, the lyrics, or the queue, turned
+/// like a page. Nothing is drawn twice and nothing moves between columns. The whole screen stands
+/// on one blurred copy of the cover: there is no artwork edge here for a mesh to continue from.
 struct LandscapePlayer: View {
-    @Environment(AppModel.self) private var app
-    @Environment(PlayerController.self) private var player
-    @Environment(AppSettings.self) private var settings
-    @Environment(NowPlayingModel.self) private var model
-    @Environment(NavigationRouter.self) private var router
-    @Environment(ToastCenter.self) private var toast
-    @Environment(SheetDismissal.self) private var dismiss
-    @Environment(NowPlayingLayout.self) private var layout
-    @Environment(NowPlayingMotion.self) private var motion
-    @Environment(NowPlayingArtwork.self) private var artwork
-    @Environment(NowPlayingScrubber.self) private var scrubber
-    @Environment(NowPlayingVolume.self) private var volume
-    @Environment(NowPlayingQueue.self) private var queue
-    @Environment(NowPlayingLyrics.self) private var lyrics
-    @Environment(NowPlayingVideo.self) private var video
-    @Environment(NowPlayingAutomix.self) private var automix
-    @Environment(NowPlayingParty.self) private var party
-    @Environment(NowPlayingSleep.self) private var sleep
-    @Environment(NowPlayingQuality.self) private var quality
-    @Environment(NowPlayingTransitions.self) private var transitions
-    @Environment(NowPlayingShare.self) private var share
-    @Environment(NowPlayingCanvas.self) private var canvas
-    @Environment(NowPlayingBackground.self) private var background
-    @Environment(NowPlayingCover.self) private var cover
-    @Environment(NowPlayingFavorites.self) private var favorites
-    @Environment(NowPlayingActions.self) private var actions
-    @Environment(NowPlayingHistory.self) private var history
-    @Environment(NowPlayingPresentation.self) private var presentation
-    @Environment(NowPlayingSafeArea.self) private var safeArea
-    @Environment(NowPlayingGestures.self) private var gestures
-    @Environment(NowPlayingChrome.self) private var chrome
-    @Environment(NowPlayingQueuePanel.self) private var queuePanel
-    @Environment(NowPlayingLyricsPanel.self) private var lyricsPanel
-    @Environment(NowPlayingArtworkFrame.self) private var artworkFrame
-    @Environment(NowPlayingLayoutMetrics.self) private var layoutMetrics
-    @Environment(NowPlayingVideoSurface.self) private var videoSurface
-    @Environment(NowPlayingAutomixCapsule.self) private var automixCapsule
-    @Environment(NowPlayingScrubState.self) private var scrubState
-    @Environment(NowPlayingVolumeState.self) private var volumeState
-    @Environment(NowPlayingSleepState.self) private var sleepState
-    @Environment(NowPlayingVideoState.self) private var videoState
-    @Environment(NowPlayingAutomixState.self) private var automixState
-    @Environment(NowPlayingLyricsState.self) private var lyricsState
-    @Environment(NowPlayingQueueState.self) private var queueState
-    @Environment(NowPlayingArtworkState.self) private var artworkState
-    @Environment(NowPlayingCanvasState.self) private var canvasState
-    @Environment(NowPlayingBackgroundState.self) private var backgroundState
-    @Environment(NowPlayingShareState.self) private var shareState
-    @Environment(NowPlayingActionState.self) private var actionState
-    @Environment(NowPlayingHistoryState.self) private var historyState
-    @Environment(NowPlayingQualityState.self) private var qualityState
-    @Environment(NowPlayingTransitionState.self) private var transitionState
-    @Environment(NowPlayingPartyState.self) private var partyState
-    @Environment(NowPlayingFavoritesState.self) private var favoritesState
-    @Environment(NowPlayingSleepTimerState.self) private var sleepTimerState
-    @Environment(NowPlayingCoverState.self) private var coverState
-    @Environment(NowPlayingVideoSurfaceState.self) private var videoSurfaceState
-    @Environment(NowPlayingAutomixCapsuleState.self) private var automixCapsuleState
-    @Environment(NowPlayingLyricsPanelState.self) private var lyricsPanelState
-    @Environment(NowPlayingQueuePanelState.self) private var queuePanelState
-    @Environment(NowPlayingArtworkFrameState.self) private var artworkFrameState
-    @Environment(NowPlayingLayoutMetricsState.self) private var layoutMetricsState
-    @Environment(NowPlayingSafeAreaState.self) private var safeAreaState
-    @Environment(NowPlayingGestureState.self) private var gestureState
-    @Environment(NowPlayingPresentationState.self) private var presentationState
-    @Environment(NowPlayingPaneState.self) private var paneState
-    @Environment(NowPlayingControlsState.self) private var controlsState
-
     let song: Song
+    let model: NowPlayingModel
+    let size: CGSize
+
+    @Environment(PlayerController.self) private var player
+    @Environment(AppRouter.self) private var router
+    @Environment(AppModel.self) private var app
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// True while the player's drag is alive. SwiftUI resets it even when the system cancels the
+    /// drag and `onEnded` never runs.
+    @GestureState private var dragging = false
+    @GestureState private var swiping = false
+    @State private var sleeveDragAxis: Axis?
+
+    /// The widest the two columns get between them; lyrics are read down, not across.
+    static let maxWidth: CGFloat = 1100
+
+    var lyricsChrome: LyricsPanelChrome {
+        var chrome = model.lyricsPanelChrome
+        // Landscape keeps its controls and height, but a video-origin track still reads statically.
+        chrome.autoFollow = !(song.isVideoOrigin || song.isVideo)
+        return chrome
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            ZStack {
-                backgroundLayer(size: size)
-                HStack(spacing: 0) {
-                    artworkColumn(size: size)
-                    mainColumn(size: size)
-                }
-                .padding(.horizontal, layout.landscapeHorizontalPadding)
-                .padding(.top, safeArea.top)
-                .padding(.bottom, safeArea.bottom)
-            }
-            .frame(width: size.width, height: size.height)
-        }
-        .ignoresSafeArea()
-        .preferredColorScheme(.dark)
-    }
-
-    private func backgroundLayer(size: CGSize) -> some View {
-        ZStack {
-            Color.black
-            if let image = background.image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 42)
-                    .opacity(0.34)
-                    .scaleEffect(1.15)
-            }
-            LinearGradient(colors: [.black.opacity(0.72), .black.opacity(0.92)], startPoint: .top, endPoint: .bottom)
-        }
-    }
-
-    private func artworkColumn(size: CGSize) -> some View {
+        let compact = size.height < NowPlayingLayout.landscapeCompactHeight
+        let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
         let videoReady = song.isVideo && player.video.state == .ready
-        return VStack(spacing: 18) {
-            Spacer(minLength: 0)
-            artworkOverlay(slots: artwork.slots(in: size))
-            Spacer(minLength: 0)
-        }
-        .frame(width: size.width * 0.42)
-    }
+        ZStack(alignment: .top) {
+            if videoReady {
+                VideoSurfaceView(coordinator: player.video)
+                    .ignoresSafeArea()
+                    .zIndex(0)
+            }
+            PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
+                .opacity(videoReady ? 0 : 1)
+                .animation(.easeInOut(duration: 0.36), value: videoReady)
+                .dockFade()
+            VideoAutomixCapsule(status: player.videoAutomixStatus)
+                .padding(.top, 18)
+                .frame(maxWidth: .infinity)
+                .zIndex(4)
+                .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    GeometryReader { geo in
+                        let side = min(geo.size.width, geo.size.height)
+                        sleeve(side: side)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                    Spacer().frame(height: compact ? 10 : 22)
+                    PlayerActions(song: song, model: model)
+                }
+                .padding(.horizontal, gutter)
+                .frame(maxWidth: .infinity)
 
-    private func mainColumn(size: CGSize) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            titleBlock
-            scrubber
-            controls
-            volumeRow
-            Spacer(minLength: 0)
-            queueAndLyricsButtons
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 24)
-    }
+                ZStack {
+                    switch model.panes.pane {
+                    case .main:
+                        mainPane(compact: compact)
+                            .padding(.horizontal, gutter)
+                            .transition(.opacity)
+                    case .lyrics:
+                        LyricsPanel()
+                            .environment(\.lyricsPanelChrome, lyricsChrome)
+                            .padding(.horizontal, NowPlayingLayout.gutter)
+                            .transition(.opacity)
+                    case .queue:
+                        QueuePanel()
+                            .padding(.horizontal, NowPlayingLayout.gutter)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .animation(.easeInOut(duration: 0.22), value: model.panes.pane)
+            }
+            .frame(maxWidth: Self.maxWidth)
+            .padding(.top, 24)
+            .padding(.bottom, compact ? 8 : 20)
+            .dockFade()
 
-    private var header: some View {
-        HStack {
             Button {
-                presentation.dismiss()
+                router.nowPlaying.close()
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.1), in: Circle())
+                Capsule()
+                    .fill(Color.white.opacity(0.7))
+                    .frame(width: 38, height: 5)
+                    .frame(width: 88, height: 20)
+                    .contentShape(Rectangle())
             }
-            Spacer()
-            Button {
-                actions.openSongActions(song)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.1), in: Circle())
-            }
-        }
-    }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+            .accessibilityLabel(L10n.close)
+            .accessibilityIdentifier("nowPlaying.close")
+            .dockFade()
 
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(song.title)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-            Text(song.artistNames)
-                .font(.system(size: 15))
-                .foregroundStyle(.white.opacity(0.68))
-                .lineLimit(1)
-            if let album = song.album {
-                Text(album)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.48))
-                    .lineLimit(1)
-            }
+            DockEdgeShade()
+                .ignoresSafeArea()
         }
-    }
-
-    private var scrubber: some View {
-        ScrubberView(
-            position: player.position,
-            duration: song.duration,
-            isScrubbing: scrubState.isScrubbing,
-            onScrub: scrubber.update,
-            onEnd: scrubber.commit
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlayPreferenceValue(ArtworkSlotKey.self) { slots in
+            artworkOverlay(slots)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                .updating($dragging) { _, state, _ in state = true }
+                .onChanged { value in
+                    let down = value.translation.height > 0 && abs(value.translation.width) < value.translation.height
+                    let dock = router.nowPlaying
+                    let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
+                    dock.hold(offset: down ? reach : 0)
+                }
+                .onEnded { value in
+                    if value.translation.height > 120, abs(value.translation.width) < value.translation.height {
+                        router.nowPlaying.close(velocity: value.velocity.height)
+                    } else {
+                        router.nowPlaying.open(velocity: value.velocity.height)
+                    }
+                }
         )
-    }
-
-    private var controls: some View {
-        HStack(spacing: 22) {
-            Button { player.skipBack() } label: {
-                Image(systemName: "backward.fill")
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            Button { player.togglePlay() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 38, weight: .semibold))
-                    .foregroundStyle(.black)
-                    .frame(width: 68, height: 68)
-                    .background(.white, in: Circle())
-            }
-            Button { player.skipForward() } label: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            Spacer()
-            Button { queue.toggleShuffle() } label: {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(queue.shuffle ? .white : .white.opacity(0.45))
-            }
-            Button { queue.toggleRepeat() } label: {
-                Image(systemName: repeatIcon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(queue.repeatMode != .off ? .white : .white.opacity(0.45))
-            }
+        .onChange(of: dragging) { _, now in
+            if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
         }
-        .padding(.vertical, 4)
-    }
-
-    private var repeatIcon: String {
-        switch queue.repeatMode {
-        case .off: return "repeat"
-        case .all: return "repeat"
-        case .one: return "repeat.1"
-        }
-    }
-
-    private var volumeRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "speaker.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.55))
-            Slider(value: Binding(get: { volumeState.value }, set: volume.set))
-                .tint(.white)
-            Image(systemName: "speaker.wave.3.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.55))
-        }
-    }
-
-    private var queueAndLyricsButtons: some View {
-        HStack(spacing: 14) {
-            Button {
-                queuePanel.open()
-            } label: {
-                Label(L10n.tr("queue"), systemImage: "list.bullet")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.white.opacity(0.1), in: Capsule())
-            }
-            Button {
-                lyricsPanel.open()
-            } label: {
-                Label(L10n.tr("lyrics"), systemImage: "quote.opening")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.white.opacity(0.1), in: Capsule())
-            }
-            Spacer()
-            if automixState.active {
-                AutomixCapsule(status: automixState.status)
+        .onChange(of: swiping) { _, now in
+            if !now {
+                sleeveDragAxis = nil
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                router.nowPlaying.abandonHold(settlingOpen: true)
             }
         }
     }
 
+    /// The sleeve's place: this column's square, the same in every state. The artwork itself is
+    /// drawn by ``artworkOverlay``: the still cover with the clip over it, which keeps playing
+    /// whichever pane is up. With a panel up, tapping it is the way back. Sideways drags skip,
+    /// here only: the right column is full of horizontal sliders.
+    private func sleeve(side: CGFloat) -> some View {
+        let panelOpen = model.panes.panelOpen
+        return Color.clear
+            .frame(width: side, height: side)
+            .artworkSlot(.landscape)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if panelOpen { withAnimation(.easeInOut(duration: 0.22)) { model.panes.showMain() } }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                    .updating($swiping) { _, state, _ in state = true }
+                    .onChanged { value in
+                        if sleeveDragAxis == nil {
+                            sleeveDragAxis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+                        }
+                        switch sleeveDragAxis {
+                        case .horizontal:
+                            model.swipeTranslation = value.translation.width
+                        case .vertical:
+                            let dock = router.nowPlaying
+                            let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
+                            dock.hold(offset: value.translation.height > 0 ? reach : 0)
+                        case nil:
+                            break
+                        }
+                    }
+                    .onEnded { value in
+                        defer { sleeveDragAxis = nil }
+                        switch sleeveDragAxis {
+                        case .horizontal:
+                            switch PlayerSkipSwipe.outcome(translation: model.swipeTranslation, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
+                            case .next:
+                                Haptics.shared.play(.skipNext)
+                                player.next()
+                            case .previous:
+                                Haptics.shared.play(.skipPrevious)
+                                player.previous()
+                            case .blocked:
+                                player.notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
+                            case .none:
+                                break
+                            }
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                        case .vertical:
+                            if PlayerVerticalDrag.outcome(translation: value.translation.height, predictedEnd: value.predictedEndTranslation.height, queueTravel: 0) == .dismiss {
+                                router.nowPlaying.close(velocity: value.velocity.height)
+                            } else {
+                                router.nowPlaying.open(velocity: value.velocity.height)
+                            }
+                        case nil:
+                            break
+                        }
+                    }
+            )
+            .accessibilityIdentifier("nowPlaying.landscapeArtwork")
+    }
+
+    /// The sleeve, once, above the player and outside its fade, and the stats on its foot. Paused,
+    /// scrubbing and playing are its three settled poses.
     private func artworkOverlay(_ slots: [ArtworkSlot]) -> some View {
         let videoReady = song.isVideo && player.video.state == .ready
         return GeometryReader { proxy in
@@ -290,6 +231,7 @@ struct LandscapePlayer: View {
                     .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: image != nil), pose: pose)
                     .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: player.playWhenReady)
                     .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: model.scrub.scrubbing)
+                    // The sleeve takes no touches; the Best Part pill on its foot does.
                     .allowsHitTesting(false)
                     ArtworkFootOverlay(song: song, model: model, rect: rect, pose: pose, visible: !model.panes.panelOpen)
                 }
@@ -298,5 +240,31 @@ struct LandscapePlayer: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    /// Where the session came from, the credits, the scrubber, the transport and the volume — the
+    /// portrait deck less the row the left column already has. Centred: there's no artwork above
+    /// it to hand spare height to.
+    private func mainPane(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 2 : 8) {
+            if !settings.hideSongStatus, let caption = player.playingFrom?.caption {
+                // Tappable, as LandscapeMainPane's `onOpenCaption`: back to where the music came from.
+                Button {
+                    PlayerPlaybackOrigin.open(song: song, player: player, router: router, model: model)
+                } label: {
+                    Text(caption)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("nowPlaying.playingFrom")
+            }
+            PlayerCredits(song: song, model: model)
+            PlayerDeck(song: song, model: model, showsActions: false, compact: compact)
+        }
+        .frame(maxWidth: NowPlayingLayout.maxWidth)
+        .frame(maxHeight: .infinity)
     }
 }
