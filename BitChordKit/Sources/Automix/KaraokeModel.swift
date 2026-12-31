@@ -52,11 +52,17 @@ public actor KaraokeModel {
         for handler in progressObservers.values { handler(value) }
     }
 
+    nonisolated private func reportProgress(_ value: Double) {
+        Task { @KaraokeModel in
+            self.reportProgress(value)
+        }
+    }
+
     /// Concurrent requests share a download and graph. A failed request can be retried.
     public func prepare() async throws {
         guard session == nil else { return }
         let ticket = generation
-        let work = loading ?? Task(priority: .utility) { [source, directory] in
+        let work = loading ?? Task(priority: .utility) { [source, directory, weak self] in
             do {
                 let url = try await Self.install(source: source, directory: directory) { [weak self] value in
                     self?.reportProgress(value)
@@ -185,6 +191,13 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
                    totalBytesExpectedToWrite: Int64) {
         onProgress(totalBytesWritten, totalBytesExpectedToWrite)
     }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                   didFinishDownloadingTo location: URL) {
+        // The async download API owns the temporary file and moves it after this
+        // callback returns. Keep this implementation empty so the delegate can
+        // satisfy URLSessionDownloadDelegate without consuming that file.
+    }
 }
 
 extension KaraokeModel {
@@ -211,9 +224,11 @@ extension KaraokeModel {
                 valid = bc_stem_input(left, right, Int32(count), input.baseAddress, &mean, &sigma)
             } read: { outputs, _ in
                 guard valid, !Task.isCancelled, let output = outputs.first,
-                      output.count == 4 * Self.inputCount else { return nil }
+                      output.count == 4 * Self.inputCount else { return Optional<KaraokeWindow>.none }
                 var bytes = [UInt8](repeating: 0, count: frames * 2 * Self.bins * 4)
-                guard bc_stem_shares(output.baseAddress, mean, sigma, Int32(frames), &bytes) else { return nil }
+                guard bc_stem_shares(output.baseAddress, mean, sigma, Int32(frames), &bytes) else {
+                    return Optional<KaraokeWindow>.none
+                }
                 return KaraokeWindow(start: pcm.startSeconds, frames: frames, shares: bytes)
             }
             try Task.checkCancellation()

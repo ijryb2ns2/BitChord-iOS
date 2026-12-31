@@ -41,6 +41,7 @@
 #define BITCHORD_AUTOMIX_ANALYZER_H
 
 #include <stddef.h>
+#include "KaraokeDSP.h"
 
 #ifdef __cplusplus
 extern "C" {
