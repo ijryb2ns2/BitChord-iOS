@@ -159,6 +159,7 @@ final class PlaybackDeck: TransitionDeck {
     private(set) var current: DeckEntry? {
         didSet { if current !== oldValue { stopHolding() } }
     }
+    var item: PlayableItem? { current?.item }
     private(set) var queued: DeckEntry?
     private(set) var hasEnded = false
     private(set) var failure: Error?
@@ -177,7 +178,7 @@ final class PlaybackDeck: TransitionDeck {
     /// The current entry has stalled since it started (or was last sought): it then waits for
     /// ``resumeBuffer`` rather than ``startBuffer`` before it is started again.
     private var rebuffering = false
-    /// Where the buffer ended when ``startIfBuffered()`` last started the current entry: it starts it
+    /// Where the buffer ended when ``startIfBuffered()`` last started the current entry: it starts
     /// again only on more than that, so a stream that won't play what it has isn't kicked in a loop.
     private var startedOnBufferEnd: TimeInterval?
     /// The current entry's "nothing buffered at the playhead" was logged: once per entry is enough.
@@ -280,7 +281,7 @@ final class PlaybackDeck: TransitionDeck {
     /// once ``startBuffer`` (``resumeBuffer`` after a stall) is buffered at the playhead.
     ///
     /// Every byte the player reads comes through the cache's resource loader, and for such an asset
-    /// AVPlayer's waiting to minimise stalls holds playback until it predicts the stream will play
+    /// AVPlayer's waiting to minimize stalls holds playback until it predicts the stream will play
     /// to its end without stalling — a prediction Apple's header says does not work through a
     /// resource loader. On a link slower than the stream's bitrate (a 192 kHz FLAC at 5.5 Mbps over
     /// 2.5 Mbps) that never comes, and the track sat silent with half a minute of it on disk.
