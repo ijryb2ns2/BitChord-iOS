@@ -1,6 +1,15 @@
 import BitChordCore
 import Foundation
 
+/// Common format-selection surface for audio and video ladders.
+protocol FormatSelecting: Sendable {
+    func pick(from formats: [PlayerResponse.Format]) -> PlayerResponse.Format?
+    func offersContainer(_ formats: [PlayerResponse.Format]) -> Bool
+}
+
+extension StreamSelection: FormatSelecting {}
+extension VideoStreamSelection: FormatSelecting {}
+
 /// A stream one client offered, and the identity its media fetch has to wear.
 /// Port of `InnerTubeXResolver.Extracted`.
 struct ExtractedStream: Sendable, Equatable {
@@ -12,6 +21,10 @@ struct ExtractedStream: Sendable, Equatable {
     var loudnessDb: Double?
     var contentLength: Int64?
     var approxDurationMs: Int64?
+    var width: Int?
+    var height: Int?
+    var fps: Int?
+    var qualityLabel: String?
     var clientName: String
     var profileId: String
     var headers: [String: String]
@@ -22,6 +35,16 @@ struct ExtractedStream: Sendable, Equatable {
             videoId: videoId, url: url, itag: itag, kbps: kbps, mimeType: mimeType, loudnessDb: loudnessDb,
             contentLength: contentLength, approxDurationMs: approxDurationMs, clientName: clientName,
             profileId: profileId, mediaHeaders: headers, expiresAt: expiresAt
+        )
+    }
+
+    var resolvedVideo: ResolvedVideoStream? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return ResolvedVideoStream(
+            videoId: videoId, url: url, itag: itag, mimeType: mimeType,
+            width: width, height: height, fps: fps, qualityLabel: qualityLabel,
+            contentLength: contentLength, approxDurationMs: approxDurationMs,
+            clientName: clientName, profileId: profileId, mediaHeaders: headers, expiresAt: expiresAt
         )
     }
 }
@@ -88,7 +111,7 @@ actor InnerTubeStreamExtractor {
 
     /// The first client in the catalog, not excluded or skipped, whose answer holds a usable
     /// format for `selection`.
-    func extract(videoId: String, selection: StreamSelection, skip: Set<String>) async -> ExtractionOutcome {
+    func extract<S: FormatSelecting>(videoId: String, selection: S, skip: Set<String>) async -> ExtractionOutcome {
         let probe: UUID?
         do { probe = try await networkBlock.beginPlayer() }
         catch let error as YouTubeNetworkError { return .networkBlocked(error) }
@@ -101,7 +124,7 @@ actor InnerTubeStreamExtractor {
         return outcome
     }
 
-    private func walk(videoId: String, selection: StreamSelection, skip: Set<String>, probe: UUID?) async -> ExtractionOutcome {
+    private func walk<S: FormatSelecting>(videoId: String, selection: S, skip: Set<String>, probe: UUID?) async -> ExtractionOutcome {
         let authSession = await auth?.streamAuthSession()
         let ruledOut = excludedClients(for: videoId).union(skip)
         var permanent: [PermanentReason] = []
@@ -165,7 +188,12 @@ actor InnerTubeStreamExtractor {
                 permanent.append(reason)
                 if reason == .geoBlocked || reason == .removed { unavailable = true }
             case .playable:
-                let formats = response.audioFormats
+                let formats: [PlayerResponse.Format]
+                if selection is VideoStreamSelection {
+                    formats = response.videoFormats
+                } else {
+                    formats = response.audioFormats
+                }
                 if selection.offersContainer(formats) { offered = true }
                 guard let format = selection.pick(from: formats) else {
                     // Direct links in another container say the client works; only this request can't use them.
@@ -590,6 +618,10 @@ actor InnerTubeStreamExtractor {
             loudnessDb: response.loudnessDb(for: format),
             contentLength: url.streamQueryValue("clen").flatMap { Int64($0) } ?? format.contentLengthValue,
             approxDurationMs: format.approxDurationMsValue,
+            width: format.width,
+            height: format.height,
+            fps: format.fps,
+            qualityLabel: format.qualityLabel,
             clientName: profile.clientName,
             profileId: profile.id,
             headers: profile.mediaHeaders,

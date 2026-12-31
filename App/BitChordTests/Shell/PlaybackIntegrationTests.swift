@@ -296,7 +296,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         harness.settings.smartVersionAlignment = true
         let song = try harness.song("versionSong", seconds: 20)
         let video = try harness.song("versionVid1", seconds: 26)
-        harness.player.versionFinder = { _ in video }
+        harness.player.versionFinder = { _ throws in video }
         var asked: [(String, String)] = []
         harness.player.versionAligner = { source, target in
             asked.append((source.videoId, target.videoId))
@@ -320,13 +320,51 @@ final class VersionSwitchWiringTests: XCTestCase {
         XCTAssertFalse(harness.engine.transitionsSuspended, "transitions are back once the swap has landed")
     }
 
+    func testSkippingDuringAlignmentDoesNotApplyTheStaleSwap() async throws {
+        let harness = PlayerHarness(test: self)
+        harness.settings.smartVersionAlignment = true
+        let song = try harness.song("alignSkipSong", seconds: 20)
+        let video = try harness.song("alignSkipVideo", seconds: 26)
+        let next = try harness.song("alignSkipNext", seconds: 20)
+        var measuring = false
+        var releaseMeasurement = false
+        harness.player.versionFinder = { _ throws in video }
+        harness.player.versionAligner = { source, target in
+            guard source.videoId == song.videoId, target.videoId == video.videoId else { return nil }
+            measuring = true
+            while !releaseMeasurement {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return 4_000
+        }
+        harness.player.play([song, next], startAt: 0)
+        await waitUntil("playing") { harness.engine.isPlaying }
+
+        Task { await harness.player.switchVersion() }
+        await waitUntil("alignment is measuring") { measuring }
+        XCTAssertTrue(harness.engine.transitionsSuspended)
+
+        XCTAssertTrue(harness.player.next())
+        await waitUntil("the next track loads") {
+            harness.player.currentSong?.videoId == next.videoId && harness.engine.currentItem?.song?.videoId == next.videoId
+        }
+
+        releaseMeasurement = true
+        await waitUntil("the stale alignment clears transition suspension") {
+            !harness.engine.transitionsSuspended
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(harness.player.currentSong?.videoId, next.videoId)
+        XCTAssertEqual(harness.engine.currentItem?.song?.videoId, next.videoId)
+    }
+
     func testNoVersionSwitchInAListenTogetherParty() async throws {
         // Android refuses the swap in a party: every member plays the same cut.
         let harness = PlayerHarness(test: self)
         let song = try harness.song("partySong01", seconds: 10)
         let video = try harness.song("partyVideo1", seconds: 10)
         var looked = 0
-        harness.player.versionFinder = { _ in
+        harness.player.versionFinder = { _ throws in
             looked += 1
             return video
         }
@@ -346,7 +384,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let harness = PlayerHarness(test: self)
         let first = try harness.song("lookupSong1", seconds: 10)
         let second = try harness.song("lookupSong2", seconds: 10)
-        harness.player.versionFinder = { [player = harness.player] _ in
+        harness.player.versionFinder = { [player = harness.player] _ throws in
             player.next()
             try? await Task.sleep(for: .milliseconds(200))
             return nil
@@ -367,7 +405,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         var video = try harness.song("musicOnlyVid1", seconds: 20)
         video.isVideo = true
         let audio = try harness.song("musicOnlyAud1", seconds: 20)
-        harness.player.versionFinder = { song in song.videoId == video.videoId ? audio : nil }
+        harness.player.versionFinder = { song throws in song.videoId == video.videoId ? audio : nil }
         harness.settings.preferMusicOnly = true
 
         harness.player.play([video], startAt: 0)
@@ -377,6 +415,9 @@ final class VersionSwitchWiringTests: XCTestCase {
         }
         XCTAssertNil(harness.player.notice, "no \"couldn't find\" for an automatic conversion")
         XCTAssertEqual(harness.player.songs.count, 1, "the queue slot now holds the audio version")
+        XCTAssertFalse(harness.player.currentSong?.isVideo ?? true)
+        XCTAssertTrue(harness.player.currentSong?.isVideoOrigin ?? false,
+                      "the converted audio must still remember its video origin for Automix")
     }
 
     func testAVideoKeepsPlayingWhileTheMusicOnlyPreferenceIsOff() async throws {
@@ -385,7 +426,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         video.isVideo = true
         let audio = try harness.song("musicOffAudio", seconds: 12)
         var looks = 0
-        harness.player.versionFinder = { _ in
+        harness.player.versionFinder = { _ throws in
             looks += 1
             return audio
         }
@@ -408,7 +449,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let audio = try harness.song("musicHoldAudio", seconds: 20)
         var looking = false
         var released = false
-        harness.player.versionFinder = { _ in
+        harness.player.versionFinder = { _ throws in
             looking = true
             var waited = 0
             while !released, waited < 400 {
@@ -441,7 +482,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let next = try harness.song("skipHoldNext1", seconds: 20)
         var looking = false
         var released = false
-        harness.player.versionFinder = { song in
+        harness.player.versionFinder = { song throws in
             guard song.videoId == video.videoId else { return nil }
             looking = true
             var waited = 0
@@ -477,7 +518,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         var looking = false
         var released = false
         var reached = false
-        harness.player.versionFinder = { song in
+        harness.player.versionFinder = { song throws in
             if song.videoId == second.videoId {
                 // Nothing ahead of time, so the skip lands on the video itself.
                 return reached ? secondAudio : nil
@@ -516,7 +557,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let audio = try harness.song("pauseHoldAud1", seconds: 20)
         var looking = false
         var released = false
-        harness.player.versionFinder = { song in
+        harness.player.versionFinder = { song throws in
             guard song.videoId == video.videoId else { return nil }
             looking = true
             var waited = 0
@@ -539,6 +580,38 @@ final class VersionSwitchWiringTests: XCTestCase {
         XCTAssertFalse(harness.engine.isPlaying)
     }
 
+    /// If the listener resumes while the automatic lookup is still held, the replacement must
+    /// start playing rather than wait for another resume press.
+    func testAPlayDuringTheMusicOnlyLookupResumesTheReplacement() async throws {
+        let harness = PlayerHarness(test: self)
+        var video = try harness.song("resumeHoldVid1", seconds: 20)
+        video.isVideo = true
+        let audio = try harness.song("resumeHoldAud1", seconds: 20)
+        var looking = false
+        var released = false
+        harness.player.versionFinder = { song throws in
+            guard song.videoId == video.videoId else { return nil }
+            looking = true
+            var waited = 0
+            while !released, waited < 400 {
+                try? await Task.sleep(for: .milliseconds(20))
+                waited += 1
+            }
+            return audio
+        }
+        harness.settings.preferMusicOnly = true
+        harness.player.play([video], startAt: 0)
+        await waitUntil("the audio version is being looked up") { looking }
+        XCTAssertFalse(harness.player.playWhenReady)
+
+        harness.player.play()
+        released = true
+
+        await waitUntil("the audio version plays after the resume press") {
+            harness.player.currentSong?.videoId == audio.videoId && harness.engine.isPlaying
+        }
+    }
+
     func testTurningOnTheMusicOnlyPreferenceWithNothingQueuedIsHarmless() async throws {
         let harness = PlayerHarness(test: self)
         XCTAssertTrue(harness.player.songs.isEmpty)
@@ -554,7 +627,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         var video = try harness.song("musicNoMatchVid", seconds: 15)
         video.isVideo = true
         var looks = 0
-        harness.player.versionFinder = { _ in
+        harness.player.versionFinder = { _ throws in
             looks += 1
             return nil
         }
@@ -579,7 +652,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let secondAudio = try harness.song("keptSecondAud", seconds: 15)
         let cuts = [first.videoId: firstAudio, firstAudio.videoId: first,
                     second.videoId: secondAudio, secondAudio.videoId: second]
-        harness.player.versionFinder = { song in cuts[song.videoId] }
+        harness.player.versionFinder = { song throws in cuts[song.videoId] }
         harness.settings.preferMusicOnly = true
 
         harness.player.play([first], startAt: 0)
@@ -621,7 +694,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         second.isVideo = true
         let secondAudio = try harness.song("aheadSecndAud", seconds: 15)
         let cuts = [first.videoId: firstAudio, second.videoId: secondAudio]
-        harness.player.versionFinder = { song in cuts[song.videoId] }
+        harness.player.versionFinder = { song throws in cuts[song.videoId] }
         var measured = 0
         harness.player.versionAligner = { _, _ in
             measured += 1
@@ -651,7 +724,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let audio = try harness.song("mixArrivesAud", seconds: 12)
         // The look-ahead found nothing in time (it answers only for the video once it is playing),
         // so the video really does reach the mix as a video.
-        harness.player.versionFinder = { song in
+        harness.player.versionFinder = { song throws in
             song.videoId == video.videoId && harness.player.currentSong?.videoId == video.videoId && !harness.engine.isTransitioning ? audio : nil
         }
         harness.settings.preferMusicOnly = true
@@ -703,7 +776,7 @@ final class VersionSwitchWiringTests: XCTestCase {
             remoteStream: { _ in nil }
         )
         service.publishStatus(to: harness.player)
-        harness.player.versionFinder = { _ in video }
+        harness.player.versionFinder = { _ throws in video }
         harness.player.versionAligner = { source, target in await service.offset(from: source, to: target) }
         harness.player.play([song], startAt: 0)
         await waitUntil("playing") { harness.engine.isPlaying }
@@ -727,7 +800,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         XCTAssertFalse(harness.engine.playWhenReady, "a paused switch stays paused")
 
         // Switching back recalls the reversed offset instead of measuring again.
-        harness.player.versionFinder = { _ in song }
+        harness.player.versionFinder = { _ throws in song }
         await harness.player.switchVersion()
         await waitUntil("recalled") { harness.player.versionAlignment?.fromCache == true }
         XCTAssertEqual(Double(harness.player.versionAlignment?.offsetMs ?? 0), -3_000, accuracy: 60)
@@ -759,6 +832,44 @@ final class VersionSwitchWiringTests: XCTestCase {
 
         let seen = await phases.value
         XCTAssertTrue(seen.contains(.measuring), "the joiner must not cut off the measurement's own phases: \(seen)")
+    }
+
+    func testRemovingAQueuedRowCancelsItsVersionLookup() async throws {
+        let harness = PlayerHarness(test: self)
+        let current = try harness.song("cancelCurrent", seconds: 10)
+        var future = try harness.song("cancelFutureVideo", seconds: 10)
+        future.isVideo = true
+        var started = false
+        var cancelled = false
+        harness.player.versionFinder = { song throws in
+            guard song.videoId == future.videoId else { return nil }
+            started = true
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch is CancellationError {
+                cancelled = true
+                throw CancellationError()
+            }
+            return nil
+        }
+        harness.settings.preferMusicOnly = true
+        harness.player.play([current, future], startAt: 0)
+        await waitUntil("the future video lookup starts") { started }
+
+        XCTAssertEqual(harness.player.remove(at: 1), .done)
+        await waitUntil("the stale lookup is cancelled") { cancelled }
+        XCTAssertEqual(harness.player.songs.map(\.videoId), [current.videoId])
+        XCTAssertNil(harness.player.notice, "cancellation is not a failed lookup")
+
+        var restarted = false
+        harness.player.versionFinder = { song throws in
+            guard song.videoId == future.videoId else { return nil }
+            restarted = true
+            return nil
+        }
+        harness.player.addToQueue([future])
+        await waitUntil("the re-added row starts a fresh lookup") { restarted }
+        XCTAssertEqual(harness.player.songs.map(\.videoId), [current.videoId, future.videoId])
     }
 }
 

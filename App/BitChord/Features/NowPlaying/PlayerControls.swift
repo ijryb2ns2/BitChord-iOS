@@ -25,8 +25,8 @@ struct PlayerThinSlider: View {
     /// The span, as fractions of the track, the next Automix transition is planned to occupy —
     /// drawn as a brighter stretch of the unplayed bar.
     var transitionWindow: ClosedRange<Double>?
-    var idleHeight: CGFloat = 7
-    var activeHeight: CGFloat = 12
+    var idleHeight: CGFloat = 4
+    var activeHeight: CGFloat = 8
 
     @State private var dragging = false
     /// Resets on its own when the system takes the touch away, which `onEnded` never hears about.
@@ -303,9 +303,9 @@ struct PlayerTransportRow: View {
     var onNext: () -> Void
 
     var body: some View {
-        let skip: CGFloat = compact ? 30 : 36
-        let play: CGFloat = compact ? 40 : 50
-        let touch: CGFloat = compact ? 64 : 84
+        let skip: CGFloat = compact ? 26 : 30
+        let play: CGFloat = compact ? 36 : 44
+        let touch: CGFloat = compact ? 58 : 72
         HStack {
             Spacer(minLength: 0)
             Button {
@@ -387,8 +387,8 @@ struct PlayerVolumeRow: View {
                 .frame(height: 32)
             Image(systemName: "speaker.wave.3.fill")
         }
-        .font(.footnote)
-        .foregroundStyle(.white.opacity(0.5))
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.white.opacity(0.82))
         .accessibilityElement(children: .contain)
     }
 }
@@ -476,15 +476,17 @@ final class CentredVolumeView: MPVolumeView {
 struct PlayerCircleGlyph: View {
     let symbol: String
     var active = false
+    var glyphSize: CGFloat = 15
+    var discSize: CGFloat = 38
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
+            .font(.system(size: glyphSize, weight: .semibold))
             .contentTransition(.symbolEffect(.replace))
             .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
+            .frame(width: discSize * 0.78, height: discSize * 0.78)
             .background(Circle().fill(Color.white.opacity(active ? 0.34 : 0.18)))
-            .frame(width: 44, height: 44)
+            .frame(width: discSize, height: discSize)
             .contentShape(Circle())
             .animation(.easeOut(duration: 0.18), value: active)
     }
@@ -630,10 +632,10 @@ private struct BottomGlyph: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Color.white.opacity(highlighted ? 0.2 : 0)))
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white.opacity(highlighted ? 1 : 0.96))
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Color.white.opacity(highlighted ? 0.24 : 0.12)))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -650,15 +652,15 @@ private struct Pill<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 0) { content }
-            .frame(height: 44)
-            .background(Capsule().fill(Color.white.opacity(0.12)))
+            .frame(height: 40)
+            .background(Capsule().fill(Color.white.opacity(0.2)))
             .clipShape(Capsule())
     }
 }
 
 private struct PillDivider: View {
     var body: some View {
-        Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 44)
+        Rectangle().fill(Color.white.opacity(0.24)).frame(width: 1, height: 40)
     }
 }
 
@@ -674,15 +676,15 @@ private struct PillSegment: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: 18, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                 if let trailing {
                     Text(trailing).font(.footnote.weight(.bold))
                 }
             }
-            .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
-            .frame(width: width, height: 44)
-            .background(Color.white.opacity(highlighted ? 0.14 : 0))
+            .foregroundStyle(.white.opacity(highlighted ? 1 : 0.96))
+            .frame(width: width, height: 40)
+            .background(Color.white.opacity(highlighted ? 0.2 : 0))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

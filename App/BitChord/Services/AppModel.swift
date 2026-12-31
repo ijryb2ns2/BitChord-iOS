@@ -199,6 +199,57 @@ final class AppModel {
     /// from its state by themselves.
     @ObservationIgnored private(set) lazy var listenTogether = ListenTogetherSession(client: party, sync: partySync, player: player)
 
+    /// No download or inference at launch. The Karaoke control owns prepare and release.
+    @ObservationIgnored private(set) lazy var karaokeModel: KaraokeModel = {
+        let info = Bundle.main.infoDictionary
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = info?["KARAOKE_MODEL_HOST"] as? String
+        components.path = info?["KARAOKE_MODEL_PATH"] as? String ?? ""
+        return KaraokeModel(source: components.url)
+    }()
+    private(set) var karaokeDownloadProgress: Double?
+    private(set) var karaokeDownloadError: String?
+    @ObservationIgnored private var karaokeProgressObserver: UUID?
+    @ObservationIgnored private var karaokeDownloadTask: Task<Void, Error>?
+
+    func downloadKaraokeModel() async throws {
+        guard karaokeDownloadTask == nil else { return }
+        guard !karaokeModel.isInstalled else {
+            karaokeDownloadError = nil
+            karaokeDownloadProgress = 1
+            return
+        }
+        karaokeDownloadError = nil
+        karaokeDownloadProgress = 0
+        if let observer = karaokeProgressObserver { karaokeModel.removeProgressObserver(observer) }
+        karaokeProgressObserver = karaokeModel.observeProgress { [weak self] value in
+            Task { @MainActor in self?.karaokeDownloadProgress = value }
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await karaokeModel.prepare()
+                karaokeDownloadProgress = 1
+            } catch is CancellationError {
+                // User cancellation keeps the existing partial download state.
+                throw CancellationError()
+            } catch {
+                karaokeDownloadError = L10n.karaokeDownloadFailed
+                throw error
+            }
+        }
+        karaokeDownloadTask = task
+        defer {
+            karaokeDownloadTask = nil
+            if let observer = karaokeProgressObserver {
+                karaokeModel.removeProgressObserver(observer)
+                karaokeProgressObserver = nil
+            }
+        }
+        try await task.value
+    }
+
     // MARK: Automix, versions, upgrades
 
     /// The playback cache's renditions as files Automix can decode (nil without a cache).
@@ -313,7 +364,8 @@ final class AppModel {
         // cache fetches them once and keeps them.
         sources.segmented = SegmentedSources(session: BitChordHTTP.session) { SourceManifestFiles.standard.playlistText(for: $0) }
         sources.isUnmetered = { [network] in network.status.isOnline && network.status.isMetered != true }
-        player = PlayerController(engine: engine, queue: queue, settings: settings, sources: sources, likeState: likeState, processors: processors)
+        let videoCoordinator = VideoPlaybackCoordinator(resolver: streamResolver)
+        player = PlayerController(engine: engine, queue: queue, settings: settings, sources: sources, video: videoCoordinator, likeState: likeState, processors: processors)
         sources.isPlaying = { [weak player = self.player] videoId in player?.currentSong?.videoId == videoId }
         sources.isQueued = { [weak player = self.player] videoId in player?.queue.state.songs.contains { $0.videoId == videoId } ?? false }
         // A couple of seconds of sound: the track playing has its start before anything ahead is looked up.
@@ -378,7 +430,7 @@ final class AppModel {
             guard let self, await self.innerTube.isSignedIn else { return }
             try await self.repository.rate(videoId: videoId, status: status)
         }
-        player.versionFinder = { [weak self] song in await self?.otherVersion(of: song) }
+        player.versionFinder = { [weak self] song in try await self?.otherVersion(of: song) }
         engine.transitionPlanner = automix
         player.automix = automix
         player.qualityUpgrades = qualityUpgrades
@@ -619,12 +671,12 @@ final class AppModel {
 
     /// The music video for a song, or the song for a music video (InnerTube's resolveAudio /
     /// resolveVideo with Sources' track matcher).
-    private func otherVersion(of song: Song) async -> Song? {
+    private func otherVersion(of song: Song) async throws -> Song? {
         if song.isVideo {
-            let audio = await repository.resolveAudio(for: song, using: TrackMatcherVersions())
+            let audio = try await repository.resolveAudio(for: song, using: TrackMatcherVersions())
             return audio.videoId == song.videoId ? nil : audio
         }
-        return await repository.resolveVideo(for: song, using: TrackMatcherVersions())
+        return try await repository.resolveVideo(for: song, using: TrackMatcherVersions())
     }
 
     /// The Dolby Atmos switch, readable from the stream factory's background closures.

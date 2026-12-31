@@ -51,6 +51,11 @@ public actor StreamResolver {
         let at: Date
     }
 
+    private struct RememberedVideo {
+        let stream: ResolvedVideoStream
+        let at: Date
+    }
+
     private struct Verdict {
         let reason: String
         let at: Date
@@ -59,12 +64,16 @@ public actor StreamResolver {
     /// Stream URLs already resolved, by videoId — and, since only probed URLs are stored,
     /// already known good rather than merely recent.
     private var recent: [String: Remembered] = [:]
+    /// Video URLs are cached separately because they must never enter audio cache, analysis or
+    /// download logic.
+    private var videoRecent: [String: RememberedVideo] = [:]
     /// Tracks that failed for a reason retrying cannot fix, and since when. This is what turns a
     /// track stuck in BUFFERING while every retry layer re-walks the catalog back into a failure
     /// that happens once.
     private var unplayable: [String: Verdict] = [:]
     /// One walk per videoId at a time.
     private var inFlight: [String: SharedWalk<ResolvedYouTubeStream>] = [:]
+    private var videoInFlight: [String: SharedWalk<ResolvedVideoStream>] = [:]
 
     /// Enough for the queue in hand; this is a latency cache, not a store.
     static let maxRemembered = 32
@@ -143,6 +152,19 @@ public actor StreamResolver {
         return try await coalescedResolve(videoId)
     }
 
+    /// Resolves a video-only URL for the picture layer. The audio pipeline is intentionally
+    /// separate: this result must not enter audio cache, download, analysis or Automix state.
+    public func resolveVideoStream(
+        _ videoId: String,
+        maxHeight: Int = 1080
+    ) async throws -> ResolvedVideoStream {
+        guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
+        await networkBlock.setRecoveryVideoId(videoId)
+        if let cached = freshVideoRemembered(videoId) { return cached }
+        if let reason = unplayableReason(videoId) { throw StreamResolutionError.permanentlyUnplayable(reason: reason) }
+        return try await coalescedVideoResolve(videoId, maxHeight: maxHeight)
+    }
+
     /// How many bytes the whole track is, or nil if neither the URL nor the format says. Read
     /// from the resolved URL's `clen`, falling back to the format's declared `contentLength`
     /// (the two agree in practice) rather than learned from a request that reaches the end of
@@ -177,9 +199,11 @@ public actor StreamResolver {
             videoId = minted
         } else {
             videoId = recent.first(where: { $0.value.stream.url == url })?.key
+                ?? videoRecent.first(where: { $0.value.stream.url == url })?.key
         }
         guard let videoId else { return }
         recent[videoId] = nil
+        videoRecent[videoId] = nil
     }
 
     /// Signing in is the one event that can turn an age-gated track playable, and signing out
@@ -190,6 +214,7 @@ public actor StreamResolver {
         await extractor.onSessionChanged()
         await visitorData.invalidate()
         unplayable.removeAll()
+        videoRecent.removeAll()
     }
 
     /// Pays the cold costs before a track needs them: the visitor id, the player script and its
@@ -296,6 +321,33 @@ public actor StreamResolver {
         if inFlight[videoId] === walk { inFlight[videoId] = nil }
     }
 
+    private func coalescedVideoResolve(
+        _ videoId: String,
+        maxHeight: Int
+    ) async throws -> ResolvedVideoStream {
+        if let running = videoInFlight[videoId] { return try await running.value() }
+        let walk = SharedWalk<ResolvedVideoStream>()
+        videoInFlight[videoId] = walk
+        Task {
+            let result: Result<ResolvedVideoStream, Error>
+            do {
+                let stream = try await self.resolveVideoUncached(videoId, maxHeight: maxHeight)
+                self.rememberVideo(stream)
+                await self.networkBlock.recordServed()
+                result = .success(stream)
+            } catch {
+                result = .failure(error)
+            }
+            self.finishVideoWalk(videoId, walk: walk)
+            walk.fulfil(result)
+        }
+        return try await walk.value()
+    }
+
+    private func finishVideoWalk(_ videoId: String, walk: SharedWalk<ResolvedVideoStream>) {
+        if videoInFlight[videoId] === walk { videoInFlight[videoId] = nil }
+    }
+
     static let logCategory = "StreamResolution"
 
     /// How long the embedded player's fresh URLs are waited out: up to 5 × 1.5 s.
@@ -391,6 +443,79 @@ public actor StreamResolver {
         return nil
     }
 
+    private func resolveVideoUncached(
+        _ videoId: String,
+        maxHeight: Int
+    ) async throws -> ResolvedVideoStream {
+        let started = now()
+        let selection = VideoStreamSelection(maxHeight: maxHeight)
+        var skip: Set<String> = []
+        var sawStream = false
+        var warmingUp: ExtractedStream?
+        for _ in 0..<max(1, configuration.catalog.count) {
+            switch await extractor.extract(videoId: videoId, selection: selection, skip: skip) {
+            case .networkBlocked(let error): throw error
+            case .found(let found):
+                sawStream = true
+                guard let video = found.resolvedVideo else {
+                    skip.insert(found.profileId)
+                    continue
+                }
+                let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
+                if verdict == .refused, found.profileId == StreamClientProfile.webEmbedded.id, warmingUp == nil {
+                    warmingUp = found
+                    skip.insert(found.profileId)
+                    continue
+                }
+                let ms = Int(now().timeIntervalSince(started) * 1000)
+                if verdict == .ok {
+                    await extractor.noteProbe(profileId: found.profileId, ok: true)
+                    streamLog.debug("resolved video \(videoId, privacy: .public) via \(found.profileId, privacy: .public) \(video.width)x\(video.height) in \(ms)ms")
+                    return video
+                }
+                if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
+                skip.insert(found.profileId)
+            case .exhausted(let permanent, _, let detail, let unavailable):
+                if let warmingUp, let video = await waitOutVideo(warmingUp, videoId: videoId, started: started) {
+                    return video
+                }
+                if unavailable, permanent == nil || permanent == .geoBlocked || permanent == .removed {
+                    await networkBlock.recordRefusal(videoId: videoId)
+                }
+                if let permanent, !sawStream {
+                    let signedIn = await auth?.streamAuthSession() != nil
+                    let reason = permanent.message(signedIn: signedIn)
+                    rememberUnplayable(videoId, reason: reason)
+                    throw StreamResolutionError.permanentlyUnplayable(reason: reason)
+                }
+                throw StreamResolutionError.noPlayableStream(detail: detail)
+            }
+        }
+        if let warmingUp, let video = await waitOutVideo(warmingUp, videoId: videoId, started: started) {
+            return video
+        }
+        throw StreamResolutionError.noPlayableStream(detail: "every client's video URL was refused")
+    }
+
+    private func waitOutVideo(
+        _ found: ExtractedStream,
+        videoId: String,
+        started: Date
+    ) async -> ResolvedVideoStream? {
+        guard let video = found.resolvedVideo else { return nil }
+        for attempt in 0...Self.embeddedWarmUpRetries {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(Self.embeddedWarmUpInterval)) }
+            let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
+            guard verdict == .ok else {
+                if verdict == .refused { continue } else { return nil }
+            }
+            await extractor.noteProbe(profileId: found.profileId, ok: true)
+            return video
+        }
+        await extractor.noteProbe(profileId: found.profileId, ok: false)
+        return nil
+    }
+
     // MARK: - Memory
 
     private func freshRemembered(_ videoId: String) -> ResolvedYouTubeStream? {
@@ -410,6 +535,25 @@ public actor StreamResolver {
             if recent.count >= Self.maxRemembered { recent.removeAll() }
         }
         recent[stream.videoId] = Remembered(stream: stream, at: now())
+    }
+
+    private func freshVideoRemembered(_ videoId: String) -> ResolvedVideoStream? {
+        guard let entry = videoRecent[videoId] else { return nil }
+        let current = now()
+        let withinTTL = current.timeIntervalSince(entry.at) < configuration.urlTTL
+        let beforeExpiry = entry.stream.expiresAt.map { current.addingTimeInterval(configuration.expiryMargin) < $0 } ?? true
+        if withinTTL && beforeExpiry { return entry.stream }
+        videoRecent[videoId] = nil
+        return nil
+    }
+
+    private func rememberVideo(_ stream: ResolvedVideoStream) {
+        if videoRecent.count >= Self.maxRemembered {
+            let cutoff = now().addingTimeInterval(-configuration.urlTTL)
+            videoRecent = videoRecent.filter { $0.value.at >= cutoff }
+            if videoRecent.count >= Self.maxRemembered { videoRecent.removeAll() }
+        }
+        videoRecent[stream.videoId] = RememberedVideo(stream: stream, at: now())
     }
 
     private func unplayableReason(_ videoId: String) -> String? {

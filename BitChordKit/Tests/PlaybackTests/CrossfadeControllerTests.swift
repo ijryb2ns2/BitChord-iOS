@@ -70,6 +70,33 @@ final class CrossfadeTimingTests: XCTestCase {
         XCTAssertEqual(controller.phase, .fading)
     }
 
+    func testVideoTransitionEventsFollowTheAudioHandoff() {
+        let host = FakeCrossfadeHost.playing()
+        let handler = RecordingVideoTransitionHandler()
+        host.videoTransitionHandler = handler
+        let controller = CrossfadeController(host: host)
+
+        startStandardFade(host, controller)
+        XCTAssertEqual(handler.events.map(\.kind), [.begin, .start])
+        XCTAssertEqual(handler.events[0].outgoingID, "one")
+        XCTAssertEqual(handler.events[0].incomingID, "two")
+        XCTAssertEqual(handler.events[0].cue, 0, accuracy: 0.001)
+        XCTAssertEqual(handler.events[1].incomingID, "two")
+        XCTAssertEqual(handler.events[1].cue, 0, accuracy: 0.001)
+
+        host.deckB.position = 3
+        controller.tick()
+        XCTAssertEqual(handler.events.map(\.kind), [.begin, .start, .progress])
+        XCTAssertEqual(handler.events[2].incomingID, "two")
+        XCTAssertEqual(handler.events[2].progress, 0.5, accuracy: 0.01)
+
+        host.deckB.position = 30
+        controller.tick()
+        XCTAssertEqual(controller.phase, .idle)
+        XCTAssertEqual(handler.events.map(\.kind), [.begin, .start, .progress, .finish])
+        XCTAssertEqual(handler.events[3].incomingID, "two")
+    }
+
     func testGivesUpOnAnIncomingTrackThatNeverGetsReady() {
         let host = FakeCrossfadeHost.playing()
         let controller = CrossfadeController(host: host)
@@ -130,7 +157,7 @@ final class CrossfadeTimingTests: XCTestCase {
         XCTAssertFalse(blends { $0.upcoming = $0.current }, "repeat-one loops")
         let refusing = StubPlanner(spec: nil)
         XCTAssertFalse(blends { $0.automixActive = true; $0.planner = refusing }, "Automix sees nothing to mix")
-        XCTAssertFalse(blends { $0.automixActive = true; $0.upcoming = FakeCrossfadeHost.item("clip", videoOrigin: true) })
+        XCTAssertTrue(blends { $0.automixActive = true; $0.upcoming = FakeCrossfadeHost.item("clip", videoOrigin: true) })
     }
 
     /// The session deck may already be rendering its queued copy this near the end, and then every
@@ -590,17 +617,20 @@ final class AutomixExecutionTests: XCTestCase {
         XCTAssertEqual(controller.currentSpec?.overlap, 6)
     }
 
-    func testVideoRowsNeverGetAutomix() {
+    func testVideoRowsCanGetAutomixPlan() {
         let host = FakeCrossfadeHost.playing()
         host.automixActive = true
         host.current = FakeCrossfadeHost.item("one", duration: 30, videoOrigin: true)
+        host.upcoming = FakeCrossfadeHost.item("two", duration: 30, videoOrigin: true)
         let planner = StubPlanner(spec: TransitionSpec(startTime: 20, overlap: 8))
         host.planner = planner
         let controller = CrossfadeController(host: host)
         host.deckA.position = 25
         controller.tick()
-        XCTAssertEqual(controller.phase, .idle)
-        XCTAssertTrue(planner.contexts.isEmpty)
+        XCTAssertEqual(controller.phase, .arming)
+        XCTAssertEqual(planner.contexts.count, 1)
+        XCTAssertTrue(planner.contexts.first?.outgoing.isVideoOrigin ?? false)
+        XCTAssertTrue(planner.contexts.first?.incoming.isVideoOrigin ?? false)
     }
 
     func testTurningAutomixOffMidTransitionFinishesItButAStandardFadeIgnoresIt() {

@@ -20,6 +20,17 @@ protocol TransitionDeck: AnyObject {
     func setTransitionFilter(_ cutoffs: TransitionFilterCutoffs)
 }
 
+/// A visual transition that follows the audio blend. The app can prepare a second video surface
+/// without the playback engine knowing about AVPlayer or video URLs.
+@MainActor
+protocol VideoTransitionHandling: AnyObject {
+    func videoTransitionDidBegin(outgoing: PlayableItem, incoming: PlayableItem, cue: TimeInterval)
+    func videoTransitionDidStart(incoming: PlayableItem, cue: TimeInterval)
+    func videoTransitionDidProgress(_ progress: Double, incoming: PlayableItem)
+    func videoTransitionDidFinish(incoming: PlayableItem?)
+    func videoTransitionDidCancel()
+}
+
 /// What the controller needs of the engine that owns it.
 @MainActor
 protocol CrossfadeHost: AnyObject {
@@ -57,6 +68,7 @@ protocol CrossfadeHost: AnyObject {
     func transitionStateChanged(isTransitioning: Bool)
     func mixInProgressChanged(_ inProgress: Bool)
     func transitionWindowChanged(_ window: TransitionWindow?)
+    var videoTransitionHandler: VideoTransitionHandling? { get }
 }
 
 /// A real crossfade: two tracks audible at once, the outgoing one falling as the incoming one rises
@@ -350,13 +362,8 @@ final class CrossfadeController {
     }
 
     private func considerSmartTransition(current: PlayableItem, upcoming: PlayableItem, end: TimeInterval) {
-        // Automix's analysis and cueing never apply to either side of a video row.
-        if current.isVideoOrigin || upcoming.isVideoOrigin {
-            expectBlend(false)
-            host.transitionWindowChanged(nil)
-            host.mixInProgressChanged(false)
-            return
-        }
+        // Music-video rows still use their audio stream for analysis and mixing. The video layer
+        // follows the same transition clock; it must not block planning or arming the audio deck.
         let active = host.activeTransitionDeck
         let fallback = host.crossfadeSeconds > 0 ? host.crossfadeSeconds : Self.defaultSmartFallback
         let planned: TransitionSpec?
@@ -438,6 +445,11 @@ final class CrossfadeController {
         )
         phase = .arming
         host.transitionStateChanged(isTransitioning: true)
+        host.videoTransitionHandler?.videoTransitionDidBegin(
+            outgoing: host.transitionCurrentItem ?? item,
+            incoming: item,
+            cue: spec.incomingCueTime
+        )
         // Stacks the beatmatch stretch on the listener's speed rather than replacing it.
         host.armIncoming(item, cue: spec.incomingCueTime, rate: host.playbackSpeed * Float(spec.incomingRate))
     }
@@ -472,6 +484,7 @@ final class CrossfadeController {
         // transition it completes — snapping the incoming track to full volume for a tick.
         phase = .fading
         host.handOffToStandby()
+        host.videoTransitionHandler?.videoTransitionDidStart(incoming: item, cue: spec.incomingCueTime)
         host.mixInProgressChanged(smart && spec.isRealMix)
         // The queue has moved on, so a window drawn on the old track's scrubber is stale.
         host.transitionWindowChanged(nil)
@@ -491,6 +504,7 @@ final class CrossfadeController {
         into.volume = spec.incomingGain.gain(at: progress)
         out.volume = spec.outgoingGain.gain(at: progress)
         rideFilters(progress)
+        host.videoTransitionHandler?.videoTransitionDidProgress(progress, incoming: into.item)
 
         let switchedOff = smart ? !host.automixActive : host.crossfadeSeconds <= 0
         if progress >= 1 || out.hasEnded || out.isIdle || switchedOff {
@@ -575,7 +589,10 @@ final class CrossfadeController {
         guard phase != .idle, phase != .bailing else { return }
         PlaybackLog.debug("bail from \(phase)")
         host.mixInProgressChanged(false)
-        guard handedOff else { return finish() }
+        guard handedOff else {
+            host.videoTransitionHandler?.videoTransitionDidCancel()
+            return finish()
+        }
         // Glided open rather than snapped (the processor glides): a bail can catch a bass swap
         // mid-handover with the incoming track's low end lifted out.
         incoming?.setTransitionFilter(.open)
@@ -591,7 +608,9 @@ final class CrossfadeController {
         host.mixInProgressChanged(false)
         incoming?.setTransitionFilter(.open)
         outgoing?.setTransitionFilter(.open)
-        if handedOff {
+        let didHandOff = handedOff
+        let completedIncoming = incoming?.current?.item
+        if didHandOff {
             if let incoming {
                 incoming.volume = 1
                 // Undoes the beatmatch stretch; idempotent when there was none.
@@ -608,6 +627,11 @@ final class CrossfadeController {
         armedItemID = nil
         phase = .idle
         host.transitionStateChanged(isTransitioning: false)
+        if didHandOff {
+            host.videoTransitionHandler?.videoTransitionDidFinish(incoming: completedIncoming)
+        } else {
+            host.videoTransitionHandler?.videoTransitionDidCancel()
+        }
     }
 
     /// Still a next track, and still switched on by whichever setting armed this one.

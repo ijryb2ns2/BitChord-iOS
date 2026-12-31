@@ -106,6 +106,61 @@ public struct ResolvedYouTubeStream: Sendable, Hashable {
     public var rangeChunkBytes: Int64 { StreamPlayerClient.rangeBytes(for: url) }
 }
 
+/// A resolved video-only URL for the separate picture layer. Audio is resolved and played by the
+/// existing audio pipeline, so this type deliberately omits loudness and audio download metadata.
+public struct ResolvedVideoStream: Sendable, Hashable {
+    public var videoId: String
+    public var url: URL
+    public var itag: Int
+    public var mimeType: String
+    public var width: Int?
+    public var height: Int?
+    public var fps: Int?
+    public var qualityLabel: String?
+    public var contentLength: Int64?
+    public var approxDurationMs: Int64?
+    public var clientName: String
+    public var profileId: String
+    public var mediaHeaders: [String: String]
+    public var expiresAt: Date?
+
+    public init(
+        videoId: String,
+        url: URL,
+        itag: Int,
+        mimeType: String,
+        width: Int? = nil,
+        height: Int? = nil,
+        fps: Int? = nil,
+        qualityLabel: String? = nil,
+        contentLength: Int64? = nil,
+        approxDurationMs: Int64? = nil,
+        clientName: String,
+        profileId: String,
+        mediaHeaders: [String: String],
+        expiresAt: Date? = nil
+    ) {
+        self.videoId = videoId
+        self.url = url
+        self.itag = itag
+        self.mimeType = mimeType
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.qualityLabel = qualityLabel
+        self.contentLength = contentLength
+        self.approxDurationMs = approxDurationMs
+        self.clientName = clientName
+        self.profileId = profileId
+        self.mediaHeaders = mediaHeaders
+        self.expiresAt = expiresAt
+    }
+
+    public var isAVPlayerCompatible: Bool {
+        mimeType.hasPrefix("video/mp4") && (mimeType.contains("avc1") || mimeType.contains("h264") || mimeType.contains("mp4v"))
+    }
+}
+
 // MARK: - Errors
 
 public enum StreamResolutionError: Error, Hashable, LocalizedError {

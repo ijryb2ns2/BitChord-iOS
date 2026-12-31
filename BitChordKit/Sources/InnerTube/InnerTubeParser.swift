@@ -74,7 +74,9 @@ public enum InnerTubeParser {
                 if seen.insert("b:\(browse.browseId)").inserted { parsed.append(.browse(browse)) }
             } else if let song = parseResponsiveListItem(renderer, fallback: cardCredit ?? Credits()) {
                 // The mixed All page stays music-only; the dedicated Videos filter is the one place
-                // music-video uploads belong.
+                // music-video uploads belong. Official OMVs are video rows even when their art is
+                // square, so the filter must use the parsed classification rather than thumbnail
+                // shape alone.
                 if song.isVideo == includeVideos, seen.insert("v:\(song.videoId)").inserted {
                     parsed.append(.track(song))
                 }
@@ -273,7 +275,7 @@ public enum InnerTubeParser {
         let items: [ShelfItem] = (carousel.a("contents") ?? []).compactMap { item in
             if let card = parseTwoRowItem(item.o("musicTwoRowItemRenderer")) { return card }
             if let song = parseResponsiveListItem(item.o("musicResponsiveListItemRenderer")), !song.isVideo {
-                return ShelfItem(title: song.title, subtitle: song.artist, thumbnailUrl: song.thumbnailUrl, videoId: song.videoId, browseId: nil)
+                return ShelfItem(title: song.title, subtitle: song.artist, thumbnailUrl: song.thumbnailUrl, videoId: song.videoId, browseId: nil, isVideo: song.isVideo)
             }
             // A chart row with nothing to play — "Top artists" lists the artist alone, no track —
             // falls through parseResponsiveListItem (it demands a videoId) and used to drop the
@@ -290,7 +292,7 @@ public enum InnerTubeParser {
         let items = (shelf.a("contents") ?? [])
             .compactMap { parseResponsiveListItem($0.o("musicResponsiveListItemRenderer")) }
             .filter { !$0.isVideo }
-            .map { ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil) }
+            .map { ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, isVideo: $0.isVideo) }
         if items.isEmpty { return nil }
         return HomeShelf(title: title.isBlankText ? "For you" : title, items: items)
     }
@@ -614,6 +616,12 @@ public enum InnerTubeParser {
         let creditedArtists = artistNamesFromRuns(subtitleRuns)
 
         let thumbnails = renderer.o("thumbnail").o("musicThumbnailRenderer").o("thumbnail").a("thumbnails")
+        let musicVideoType = renderer.o("overlay")
+            .o("musicItemThumbnailOverlayRenderer").o("content")
+            .o("musicPlayButtonRenderer").o("playNavigationEndpoint")
+            .o("watchEndpoint").o("watchEndpointMusicSupportedConfigs")
+            .o("watchEndpointMusicConfig").s("musicVideoType")
+        let isOfficialVideo = musicVideoType == "MUSIC_VIDEO_TYPE_OMV"
 
         return Song(
             videoId: videoId,
@@ -631,10 +639,9 @@ public enum InnerTubeParser {
             artistId: credits.artistId ?? fallback.artistId,
             albumId: credits.albumId ?? fallback.albumId,
             albumName: credits.albumName ?? fallback.albumName,
-            // The row type word is the clean signal when present ("All" tab); otherwise a
-            // music-video upload gives itself away with widescreen art where a catalogue track has
-            // square album cover art.
-            isVideo: rowType == "video" || thumbnails.isNotSquare(),
+            // OMV is an official music video. The row type and widescreen thumbnail remain
+            // fallbacks for older response shapes and ordinary YouTube uploads.
+            isVideo: isOfficialVideo || rowType == "video" || thumbnails.isNotSquare(),
             // Only playlist rows carry one; on an album or a search hit this is simply absent, which
             // is what makes "remove from playlist" offer itself exactly where it means something.
             setVideoId: renderer.o("playlistItemData").s("playlistSetVideoId"),
@@ -661,6 +668,10 @@ public enum InnerTubeParser {
             !Patterns.duration.matches($0) && !typeWords.contains($0.lowercased()) && !Patterns.tally.matches($0)
         }
         let thumbnails = renderer.o("thumbnail").o("musicThumbnailRenderer").o("thumbnail").a("thumbnails")
+        let musicVideoType = renderer.o("onTap")
+            .o("watchEndpoint").o("watchEndpointMusicSupportedConfigs")
+            .o("watchEndpointMusicConfig").s("musicVideoType")
+        let isOfficialVideo = musicVideoType == "MUSIC_VIDEO_TYPE_OMV"
 
         return Song(
             videoId: videoId,
@@ -674,7 +685,7 @@ public enum InnerTubeParser {
             artistId: credits.artistId,
             albumId: credits.albumId,
             albumName: credits.albumName,
-            isVideo: rowType == "video" || thumbnails.isNotSquare(),
+            isVideo: isOfficialVideo || rowType == "video" || thumbnails.isNotSquare(),
             isExplicit: hasExplicitBadge(renderer["subtitleBadges"])
         )
     }
@@ -977,6 +988,10 @@ public enum InnerTubeParser {
             // from the queue knows where it came from.
             let credits = creditsOf(bylineRuns)
             let length = renderer.o("lengthText").runs()
+            let musicVideoType = renderer.o("navigationEndpoint")
+                .o("watchEndpoint").o("watchEndpointMusicSupportedConfigs")
+                .o("watchEndpointMusicConfig").s("musicVideoType")
+            let isOfficialVideo = musicVideoType == "MUSIC_VIDEO_TYPE_OMV"
             let song = Song(
                 videoId: videoId,
                 title: title,
@@ -986,9 +1001,11 @@ public enum InnerTubeParser {
                 artistId: credits.artistId,
                 albumId: credits.albumId,
                 albumName: credits.albumName,
-                // A catalogue track is credited "Artist • Album • Year"; the matching music video is
-                // "Artist • 417M views • 2.4M likes".
-                isVideo: byline.contains { $0.range(of: "views", options: .caseInsensitive) != nil },
+                // OMV is authoritative. The byline fallback catches older response shapes where
+                // the video type is absent: a catalogue track is "Artist • Album • Year", while a
+                // music video is "Artist • 417M views • 2.4M likes".
+                isVideo: isOfficialVideo
+                    || byline.contains { $0.range(of: "views", options: .caseInsensitive) != nil },
                 isExplicit: hasExplicitBadge(renderer)
             )
             if byId.updateValue(song, forKey: videoId) == nil { order.append(videoId) }
@@ -1148,9 +1165,13 @@ public enum InnerTubeParser {
         let resolvedBrowseId = browseId.flatMap { $0.hasPrefix("MPED") ? nil : $0 }
         let thumbnails = renderer.o("thumbnailRenderer").o("musicThumbnailRenderer").o("thumbnail").a("thumbnails")
         let subtitle = renderer.o("subtitle").runs()
+        let musicVideoType = endpoint.o("watchEndpoint").o("watchEndpointMusicSupportedConfigs")
+            .o("watchEndpointMusicConfig").s("musicVideoType")
+        let isOfficialVideo = musicVideoType == "MUSIC_VIDEO_TYPE_OMV"
         // A card with no browse target is a playable track; widescreen art on one of those means
-        // it's a music-video upload rather than the catalogue track — drop it.
-        if resolvedBrowseId == nil, videoId != nil, thumbnails.isNotSquare() { return nil }
+        // it's a music-video upload rather than the catalogue track — drop it. OMV rows remain
+        // available when the caller explicitly asks for videos.
+        if resolvedBrowseId == nil, videoId != nil, !isOfficialVideo, thumbnails.isNotSquare() { return nil }
         // An album/playlist billed as a video chart/compilation is the same dead-end as in
         // parseBrowseItem. A plain track card is exempt: a song can legitimately be titled "Video
         // Games" without being a music-video upload.
@@ -1160,7 +1181,14 @@ public enum InnerTubeParser {
            Patterns.videoWord.containsMatch(in: title) || Patterns.videoWord.containsMatch(in: subtitle) {
             return nil
         }
-        return ShelfItem(title: title, subtitle: subtitle, thumbnailUrl: thumbnails.bestThumbnail(), videoId: videoId, browseId: resolvedBrowseId)
+        return ShelfItem(
+            title: title,
+            subtitle: subtitle,
+            thumbnailUrl: thumbnails.bestThumbnail(),
+            videoId: videoId,
+            browseId: resolvedBrowseId,
+            isVideo: isOfficialVideo
+        )
     }
 
     /// The credit out of a shelf card's subtitle, which reads "Song • Chelsea Wolfe" rather than just

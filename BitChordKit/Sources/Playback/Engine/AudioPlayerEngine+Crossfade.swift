@@ -107,4 +107,6 @@ extension AudioPlayerEngine: CrossfadeHost {
     func transitionWindowChanged(_ window: TransitionWindow?) {
         if transitionWindow != window { transitionWindow = window }
     }
+
+    var videoTransitionHandler: VideoTransitionHandling? { nil }
 }

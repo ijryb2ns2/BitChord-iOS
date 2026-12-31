@@ -29,12 +29,32 @@ struct LandscapePlayer: View {
     /// The widest the two columns get between them; lyrics are read down, not across.
     static let maxWidth: CGFloat = 1100
 
+    var lyricsChrome: LyricsPanelChrome {
+        var chrome = model.lyricsPanelChrome
+        // Landscape keeps its controls and height, but a video-origin track still reads statically.
+        chrome.autoFollow = !(song.isVideoOrigin || song.isVideo)
+        return chrome
+    }
+
     var body: some View {
         let compact = size.height < NowPlayingLayout.landscapeCompactHeight
         let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
+        let videoReady = song.isVideo && player.video.state == .ready
         ZStack(alignment: .top) {
+            if videoReady {
+                VideoSurfaceView(coordinator: player.video)
+                    .ignoresSafeArea()
+                    .zIndex(0)
+            }
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
+                .opacity(videoReady ? 0 : 1)
+                .animation(.easeInOut(duration: 0.36), value: videoReady)
                 .dockFade()
+            VideoAutomixCapsule(status: player.videoAutomixStatus)
+                .padding(.top, 18)
+                .frame(maxWidth: .infinity)
+                .zIndex(4)
+                .allowsHitTesting(false)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     GeometryReader { geo in
@@ -56,6 +76,7 @@ struct LandscapePlayer: View {
                             .transition(.opacity)
                     case .lyrics:
                         LyricsPanel()
+                            .environment(\.lyricsPanelChrome, lyricsChrome)
                             .padding(.horizontal, NowPlayingLayout.gutter)
                             .transition(.opacity)
                     case .queue:
@@ -212,6 +233,8 @@ struct LandscapePlayer: View {
                     .allowsHitTesting(false)
                     ArtworkFootOverlay(song: song, model: model, rect: rect, pose: pose, visible: !model.panes.panelOpen)
                 }
+                .opacity(videoReady ? 0 : 1)
+                .animation(.easeInOut(duration: 0.28), value: videoReady)
             }
         }
         .ignoresSafeArea()

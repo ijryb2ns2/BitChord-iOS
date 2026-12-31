@@ -135,13 +135,23 @@ public struct ShelfItem: Codable, Hashable, Sendable {
     public var thumbnailUrl: String?
     public var videoId: String?
     public var browseId: String?
+    /// The row is an official music video, not a catalogue audio release.
+    public var isVideo: Bool
 
-    public init(title: String, subtitle: String, thumbnailUrl: String?, videoId: String?, browseId: String?) {
+    public init(
+        title: String,
+        subtitle: String,
+        thumbnailUrl: String?,
+        videoId: String?,
+        browseId: String?,
+        isVideo: Bool = false
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.thumbnailUrl = thumbnailUrl
         self.videoId = videoId
         self.browseId = browseId
+        self.isVideo = isVideo
     }
 }
 

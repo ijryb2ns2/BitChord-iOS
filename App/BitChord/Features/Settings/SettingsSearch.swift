@@ -49,7 +49,7 @@ enum SettingsRowID: String, CaseIterable, Hashable {
     case downloadQuality, downloadWifiOnly
     // Playback
     case preferMusicOnly, loudnessNormalization, crossfade, automix, automixPerformance, skipSilence,
-         spatialAudio, equalizer
+         spatialAudio, equalizer, karaoke
     // Appearance
     case theme, reduceAnimation, reduceDynamicBlur, fullScreenCoverArt, legacyMeshGradient,
          animatedCoverArt, animatedCoverCellular, spotifyCanvas, syncedLyrics, lyricsBlur,
@@ -128,6 +128,7 @@ enum SettingsCatalog {
             row(.skipSilence, L10n.skipSilence, "silence"),
             row(.spatialAudio, L10n.spatialAudio, "surround", "3d"),
             row(.equalizer, L10n.equalizer, "eq", "bass", "treble"),
+            row(.karaoke, L10n.karaokeSetting, "vocal", "vocals", "drums", "bass", "instruments", "stem", "karaoke"),
         ]
 
         var appearance = [

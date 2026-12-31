@@ -624,7 +624,7 @@ final class VersionSwitchTests: XCTestCase {
         let audio = try harness.song("vs-song", seconds: 12)
         var video = try harness.song("vs-video", seconds: 12)
         video.isVideo = true
-        player.versionFinder = { _ in video }
+        player.versionFinder = { _ throws in video }
         player.play([audio])
         await waitUntil("the song plays") { player.isPlaying }
         player.seek(to: 5)
@@ -648,7 +648,7 @@ final class VersionSwitchTests: XCTestCase {
         let audio = try harness.song("vs-keep-a01", seconds: 12)
         var video = try harness.song("vs-keep-b01", seconds: 12)
         video.isVideo = true
-        harness.player.versionFinder = { _ in video }
+        harness.player.versionFinder = { _ throws in video }
         let second = try harness.song("vs-keep-c01", seconds: 12)
         harness.player.play([audio, second], startAt: 0)
         await waitUntil("the song plays") { harness.player.isPlaying && starts.videoIds == [audio.videoId] }

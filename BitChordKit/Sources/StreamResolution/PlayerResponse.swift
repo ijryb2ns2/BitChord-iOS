@@ -71,6 +71,10 @@ struct PlayerResponse: Decodable {
         var isDrc: Bool?
         var xtags: String?
         var audioTrack: AudioTrack?
+        var width: Int?
+        var height: Int?
+        var qualityLabel: String?
+        var fps: Int?
 
         struct AudioTrack: Decodable {
             var displayName: String?
@@ -79,8 +83,17 @@ struct PlayerResponse: Decodable {
         }
 
         var isAudio: Bool { mimeType?.hasPrefix("audio/") == true }
+        var isVideo: Bool { mimeType?.hasPrefix("video/") == true }
         var isMP4Audio: Bool { mimeType?.hasPrefix("audio/mp4") == true }
         var isWebMOpus: Bool { mimeType?.hasPrefix("audio/webm") == true && mimeType?.contains("opus") == true }
+        var isMP4Video: Bool { mimeType?.hasPrefix("video/mp4") == true }
+        var isH264Video: Bool {
+            guard isMP4Video else { return false }
+            return mimeType?.contains("avc1") == true || mimeType?.contains("h264") == true
+        }
+        var isAVPlayerCompatibleVideo: Bool {
+            isMP4Video && (isH264Video || mimeType?.contains("mp4v") == true)
+        }
 
         /// kbps as the Kotlin measured it: the average when given, the peak otherwise.
         var kbps: Int { (averageBitrate ?? bitrate ?? 0) / 1000 }
@@ -157,8 +170,18 @@ struct PlayerResponse: Decodable {
     /// Every audio format on offer, adaptive or progressive: audio lives in `adaptiveFormats`
     /// today, but a client that answers usable audio only in `formats` (Android's extractor
     /// read progressive streams) must not read as "no usable format".
+    var allFormats: [Format] {
+        (streamingData?.adaptiveFormats ?? []) + (streamingData?.formats ?? [])
+    }
+
     var audioFormats: [Format] {
-        ((streamingData?.adaptiveFormats ?? []) + (streamingData?.formats ?? [])).filter(\.isAudio)
+        allFormats.filter(\.isAudio)
+    }
+
+    /// Video-only formats. Progressive formats can also contain audio, but the video layer
+    /// selects a separate video stream and keeps audio on the existing audio pipeline.
+    var videoFormats: [Format] {
+        allFormats.filter(\.isVideo)
     }
 
     /// Loudness for `format`, falling back to the response-wide figure.
@@ -294,5 +317,55 @@ enum StreamSelection: Equatable, Sendable {
     /// `offered`, which separates "try again" from "this track has none".
     func offersContainer(_ formats: [PlayerResponse.Format]) -> Bool {
         formats.contains { accepts($0) }
+    }
+}
+
+/// Video-only selection for the separate picture layer. Audio remains on the existing
+/// `StreamSelection` pipeline so caching, analysis, version swapping and Automix keep their
+/// current behavior.
+struct VideoStreamSelection: Equatable, Sendable {
+    /// Maximum vertical resolution to request. The default keeps picture quality while avoiding
+    /// unnecessarily large adaptive streams on mobile.
+    var maxHeight: Int = 1080
+
+    func accepts(_ format: PlayerResponse.Format) -> Bool {
+        guard format.isVideo, format.isAVPlayerCompatibleVideo else { return false }
+        guard let height = resolvedHeight(for: format), height > 0, height <= maxHeight else { return false }
+        // VP9/AV1 are not safe for the current AVPlayer path.
+        let mimeType = format.mimeType?.lowercased() ?? ""
+        guard mimeType.contains("vp9") == false else { return false }
+        guard mimeType.contains("av01") == false else { return false }
+        return true
+    }
+
+    private func resolvedHeight(for format: PlayerResponse.Format) -> Int? {
+        if let height = format.height, height > 0 { return height }
+        guard let label = format.qualityLabel else { return nil }
+        return Int(label.filter(\.isNumber))
+    }
+
+    func pick(from formats: [PlayerResponse.Format]) -> PlayerResponse.Format? {
+        let usable = formats.filter {
+            accepts($0) && ($0.url != nil || $0.signatureCipher != nil || $0.cipher != nil)
+        }
+        return usable.max { lhs, rhs in
+            let lhsRank = videoRank(lhs)
+            let rhsRank = videoRank(rhs)
+            if lhsRank.height != rhsRank.height { return lhsRank.height < rhsRank.height }
+            if lhsRank.fps != rhsRank.fps { return lhsRank.fps < rhsRank.fps }
+            return lhsRank.bitrate < rhsRank.bitrate
+        }
+    }
+
+    func offersContainer(_ formats: [PlayerResponse.Format]) -> Bool {
+        formats.contains { accepts($0) }
+    }
+
+    private func videoRank(_ format: PlayerResponse.Format) -> (height: Int, fps: Int, bitrate: Int) {
+        (
+            height: resolvedHeight(for: format) ?? 0,
+            fps: format.fps ?? 0,
+            bitrate: format.averageBitrate ?? format.bitrate ?? 0
+        )
     }
 }

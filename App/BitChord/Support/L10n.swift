@@ -177,8 +177,6 @@ enum L10n {
     static var automixModePerformance: String { tr("automix_mode_performance") }
     /// 4 threads · fastest analysis · higher heat and battery use
     static var automixModePerformanceSubtitle: String { tr("automix_mode_performance_subtitle") }
-    /// Automix not supported on video songs
-    static var automixNotSupportedVideo: String { tr("automix_not_supported_video") }
     /// Automix performance
     static var automixPerformance: String { tr("automix_performance") }
     /// Sets how much CPU background analysis may use
@@ -187,6 +185,56 @@ enum L10n {
     static var automixPerformanceWarning: String { tr("automix_performance_warning") }
     /// Automix: stopped in listen together
     static var automixStoppedInParty: String { tr("automix_stopped_in_party") }
+    /// Automix: paused while Karaoke is on
+    static var automixStoppedKaraoke: String { tr("automix_stopped_karaoke") }
+    /// Karaoke
+    static var karaokeSetting: String { tr("karaoke_setting") }
+    /// A mic in the lyrics turns the vocals, drums, bass and instruments up or down
+    static var karaokeSettingSubtitle: String { tr("karaoke_setting_subtitle") }
+    /// This phone isn't fast enough to run Karaoke
+    static var karaokeSettingUnsupported: String { tr("karaoke_setting_unsupported") }
+    /// Sing along: turn the vocals down
+    static var karaokeStart: String { tr("karaoke_start") }
+    /// Stop singing along
+    static var karaokeStop: String { tr("karaoke_stop") }
+    /// Download Karaoke?
+    static var karaokeDownload: String { tr("karaoke_download") }
+    /// Download and start
+    static var karaokeConfirm: String { tr("karaoke_confirm") }
+    /// The 26.8 MB model separates music on your device. Automix pauses while Karaoke is on.
+    static var karaokeExplain: String { tr("karaoke_explain") }
+    /// Getting the vocals ready
+    static var karaokePreparing: String { tr("karaoke_preparing") }
+    /// Ready
+    static var karaokeReady: String { tr("karaoke_ready") }
+    /// Downloading Karaoke…
+    static var karaokeDownloading: String { tr("karaoke_downloading") }
+    /// Karaoke download failed
+    static var karaokeDownloadFailed: String { tr("karaoke_download_failed") }
+    /// Couldn’t load Karaoke. Check your connection and try again.
+    static var karaokeSetupFailed: String { tr("karaoke_setup_failed") }
+    /// Karaoke couldn’t read this song
+    static var karaokeFailed: String { tr("karaoke_failed") }
+    /// Karaoke can’t change audio on this output
+    static var karaokeNotOnOutput: String { tr("karaoke_not_on_output") }
+    /// Karaoke is unavailable during a listening party.
+    static var karaokeParty: String { tr("karaoke_party") }
+    /// Turn off Pure Audio to use Karaoke.
+    static var karaokePure: String { tr("karaoke_pure") }
+    /// Karaoke needs a cooler device. Try again after it cools down.
+    static var karaokeHot: String { tr("karaoke_hot") }
+    /// Too little memory for Karaoke. Try again later.
+    static var karaokeMemory: String { tr("karaoke_memory") }
+    /// Karaoke couldn’t keep up. Try again with Low Power Mode off and BitChord open.
+    static var karaokeBusy: String { tr("karaoke_busy") }
+    /// Vocals
+    static var karaokeStemVocals: String { tr("karaoke_stem_vocals") }
+    /// Drums
+    static var karaokeStemDrums: String { tr("karaoke_stem_drums") }
+    /// Bass
+    static var karaokeStemBass: String { tr("karaoke_stem_bass") }
+    /// Instruments
+    static var karaokeStemOther: String { tr("karaoke_stem_other") }
     /// AutoPlay
     static var autoplay: String { tr("autoplay") }
     /// Similar music will keep playing

@@ -216,6 +216,45 @@ public final class AppSettings {
         }
     }
 
+    // MARK: Karaoke
+
+    /// Offer stem separation in the player. Starting separation remains a session-only choice.
+    public var karaokeFeature = false {
+        didSet { write(.karaokeFeature, karaokeFeature) }
+    }
+
+    public var karaokeVocals: Float = 0.2 {
+        didSet {
+            let clamped = karaokeVocals.isFinite ? karaokeVocals.clamped(to: 0...1) : 0.2
+            if clamped != karaokeVocals { karaokeVocals = clamped; return }
+            write(.karaokeVocals, karaokeVocals)
+        }
+    }
+
+    public var karaokeDrums: Float = 1 {
+        didSet {
+            let clamped = karaokeDrums.isFinite ? karaokeDrums.clamped(to: 0...1) : 1
+            if clamped != karaokeDrums { karaokeDrums = clamped; return }
+            write(.karaokeDrums, karaokeDrums)
+        }
+    }
+
+    public var karaokeBass: Float = 1 {
+        didSet {
+            let clamped = karaokeBass.isFinite ? karaokeBass.clamped(to: 0...1) : 1
+            if clamped != karaokeBass { karaokeBass = clamped; return }
+            write(.karaokeBass, karaokeBass)
+        }
+    }
+
+    public var karaokeInstruments: Float = 1 {
+        didSet {
+            let clamped = karaokeInstruments.isFinite ? karaokeInstruments.clamped(to: 0...1) : 1
+            if clamped != karaokeInstruments { karaokeInstruments = clamped; return }
+            write(.karaokeInstruments, karaokeInstruments)
+        }
+    }
+
     // MARK: Equalizer
 
     /// The app's own equaliser, master switch.
@@ -909,6 +948,11 @@ public final class AppSettings {
         migrateDirectSourceStream()
         directSourceStream = readEnum(.directSourceStream, default: .off)
         spatialAudio = readBool(.spatialAudio, default: false)
+        karaokeFeature = readBool(.karaokeFeature, default: false)
+        karaokeVocals = readFloat(.karaokeVocals, default: 0.2)
+        karaokeDrums = readFloat(.karaokeDrums, default: 1)
+        karaokeBass = readFloat(.karaokeBass, default: 1)
+        karaokeInstruments = readFloat(.karaokeInstruments, default: 1)
         playbackSpeed = readFloat(.playbackSpeed, default: 1.0)
         autoplay = readBool(.autoplay, default: true)
         shuffleEnabled = readBool(.shuffleEnabled, default: false)

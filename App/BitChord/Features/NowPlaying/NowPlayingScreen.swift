@@ -140,6 +140,12 @@ struct NowPlayingScreen: View {
         .onChange(of: player.currentSong?.id) {
             model.trackDidChange()
         }
+        // A music-video/audio cut keeps the same queue entry and id, but its artwork and source can
+        // change. Reset the full-bleed banner for that replacement instead of carrying the old
+        // settled state into the new cut.
+        .onChange(of: player.currentSong?.videoId) {
+            model.trackDidChange()
+        }
         // Initial too: opened mid-track, the stream already playing is what an upgrade is judged
         // against.
         .onChange(of: player.currentStream, initial: true) { _, stream in
@@ -214,6 +220,9 @@ struct NowPlayingScreen: View {
             LyricsProviderSheet()
                 .environment(model.lyrics)
                 .presentationDetents([.medium, .large])
+        case .lyricsSources:
+            LyricsSourcesSheet()
+                .presentationDetents([.medium, .large])
         case .lyricsShare:
             if let request = lyricsShare.request {
                 // Keyed to the passage: a second share is a new card, and the sheet's own state —
@@ -249,7 +258,7 @@ struct NowPlayingScreen: View {
 // MARK: - Portrait
 
 /// One tall column that is the player, the lyrics and the queue in turn.
-private struct PortraitPlayer: View {
+struct PortraitPlayer: View {
     let song: Song
     let model: NowPlayingModel
     let size: CGSize
@@ -284,8 +293,14 @@ private struct PortraitPlayer: View {
         let bannerHeight = sleeveFrame == .zero ? 0 : sleeveFrame.maxY + NowPlayingLayout.artTitleGap / 2
         let spread = self.spread
         let deckShown = model.panes.deckShown(picking: lyricsShare?.picking ?? false)
+        let videoReady = song.isVideo && player.video.state == .ready
         ZStack(alignment: .top) {
-            backdrop(main: main, seam: hero ? bannerHeight : 0)
+            if videoReady {
+                VideoSurfaceView(coordinator: player.video)
+                    .ignoresSafeArea()
+                    .zIndex(0)
+            }
+            backdrop(main: main, seam: hero ? bannerHeight : 0, videoReady: videoReady)
                 .dockFade()
             if hero, bannerHeight > 0 {
                 PlayerHeroBanner(
@@ -300,7 +315,7 @@ private struct PortraitPlayer: View {
                     open: CGRect(x: 0, y: 0, width: size.width, height: bannerHeight),
                     shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true)
                 )
-                .opacity(main ? 1 : 0)
+                .opacity(heroBannerOpacity(main: main, videoReady: videoReady))
                 .animation(NowPlayingMotion.collapse, value: main)
                 // Under the handle and the scrim until the player has faded out, then over it: raised
                 // as soon as the sheet moved, the handle, the caption and the scrim vanished at once
@@ -308,9 +323,14 @@ private struct PortraitPlayer: View {
                 // layer survives the flip.
                 .zIndex(router.nowPlaying.bannerOverPlayer ? 3 : 1)
             }
-            topScrim(main: main)
+            topScrim(main: main, videoReady: videoReady)
                 .dockFade()
                 .zIndex(2)
+            VideoAutomixCapsule(status: player.videoAutomixStatus)
+                .padding(.top, 58)
+                .frame(maxWidth: .infinity)
+                .zIndex(4)
+                .allowsHitTesting(false)
             VStack(spacing: 0) {
                 PlayerTopStrip(
                     caption: settings.hideSongStatus ? nil : player.playingFrom?.caption,
@@ -329,6 +349,7 @@ private struct PortraitPlayer: View {
                 .frame(maxWidth: NowPlayingLayout.maxWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, NowPlayingLayout.gutter)
+                .clipped()
                 // Away while the lyrics are being read (``PlayerPaneState/deckShown(picking:)``).
                 // A pick owns the screen: the transport is hidden for as long as it is on, and a
                 // scroll that would reveal it is refused (see the panel's lower-half tap), so
@@ -338,6 +359,7 @@ private struct PortraitPlayer: View {
                         .frame(maxWidth: NowPlayingLayout.maxWidth)
                         .padding(.horizontal, NowPlayingLayout.gutter)
                         .padding(.top, 8)
+                        .padding(.bottom, 2)
                         // The lyrics run on under it: a tap in a gap must not seek a row out of sight.
                         .contentShape(Rectangle())
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
@@ -444,12 +466,14 @@ private struct PortraitPlayer: View {
     // MARK: Backdrop
 
     @ViewBuilder
-    private func backdrop(main: Bool, seam: CGFloat) -> some View {
+    private func backdrop(main: Bool, seam: CGFloat, videoReady: Bool) -> some View {
         let url = PlayerArtworkLoader.url(for: song)
         ZStack {
             ArtworkMeshBackdropStyle.fallback.color
+                .opacity(videoReady ? 0 : 1)
             if settings.legacyMeshGradient {
                 PlayerLegacyMeshBackdrop(palette: model.legacyPalette.palette, trackKey: song.videoId, reduceMotion: reduceAnimation)
+                    .opacity(videoReady ? 0 : 1)
             } else {
                 PlayerMeshBackdrop(
                     mesh: model.mesh.currentMesh(for: url),
@@ -457,22 +481,29 @@ private struct PortraitPlayer: View {
                     reduceBlur: settings.reduceDynamicBlur,
                     reduceMotion: reduceAnimation
                 )
+                .opacity(videoReady ? 0 : 1)
             }
             // The lyrics and the queue have no artwork edge to continue from, so they stand on
             // one blurred copy of the cover instead. Kept mounted; only its opacity changes.
             PlayerArtworkBlurBackdrop(url: url, palettes: app.palettes)
-                .opacity(main ? 0 : 1)
+                .opacity(videoReady ? 0 : (main ? 0 : 1))
                 .animation(.easeInOut(duration: 0.36), value: main)
+                .animation(.easeInOut(duration: 0.36), value: videoReady)
         }
+    }
+
+    private func heroBannerOpacity(main: Bool, videoReady: Bool) -> Double {
+        if videoReady { return 0 }
+        return main ? 1 : 0
     }
 
     /// The status bar always sits on light glyphs; this gradient gives them their contrast,
     /// following the cover's top band rather than flipping the glyphs per cover. A panel gets a
     /// modest floor.
-    private func topScrim(main: Bool) -> some View {
+    private func topScrim(main: Bool, videoReady: Bool) -> some View {
         let luminance = model.tint.topBandLuminance(for: PlayerArtworkLoader.url(for: song))
         let base = StatusBarContrast.topBandScrimAlpha(artworkLuminance: luminance)
-        let alpha = main ? base : max(base, 0.4)
+        let alpha = videoReady ? max(base * 0.45, 0.18) : (main ? base : max(base, 0.4))
         let stops = (0..<8).map { index -> Gradient.Stop in
             let progress = Double(index) / 7
             return Gradient.Stop(color: .black.opacity(alpha * pow(1 - progress, 1.5)), location: progress)
@@ -525,6 +556,7 @@ private struct PortraitPlayer: View {
     /// fade, and the stats on its foot. The banner is the sleeve's stand-in on the main pane.
     private func artworkOverlay(_ slots: [ArtworkSlot], main: Bool, hero: Bool) -> some View {
         let surface: ArtworkSurface = main ? .card : .thumb
+        let videoReady = song.isVideo && player.video.state == .ready
         return GeometryReader { proxy in
             if let slot = slots.last(where: { $0.surface == surface }) {
                 let rect = proxy[slot.bounds]
@@ -551,6 +583,8 @@ private struct PortraitPlayer: View {
                     }
                     ArtworkFootOverlay(song: song, model: model, rect: rect, pose: pose, visible: main)
                 }
+                .opacity(videoReady ? 0 : 1)
+                .animation(.easeInOut(duration: 0.28), value: videoReady)
             }
         }
     }
@@ -616,12 +650,18 @@ private struct PortraitPlayer: View {
         }
     }
 
-    private var lyricsChrome: LyricsPanelChrome {
+    var lyricsChrome: LyricsPanelChrome {
         var chrome = model.lyricsPanelChrome
-        // What this column leaves the panel with the deck away. `size` stops short of the bottom
-        // inset, and the column's own padding takes the place of it.
-        chrome.listHeight = size.height + insets.bottom - (max(insets.bottom, 12) + 4)
-            - Self.topStrip - NowPlayingLayout.headerHeight - 8
+        // The panel is laid out above the deck. While the deck is mounted its measured height,
+        // including its top/bottom padding, is reserved; once it collapses the list can use the
+        // full remaining column. The header is fixed and is not part of the list height.
+        let bottomPadding = max(insets.bottom, 12) + 4
+        // The queue's compact mode row has less chrome than the full transport deck.
+        let deckReserve = deckShown ? deckBase + (model.panes.queueOpen ? 6 : 10) : 0
+        chrome.listHeight = max(0, size.height + insets.bottom - bottomPadding
+            - Self.topStrip - NowPlayingLayout.headerHeight - 8 - deckReserve)
+        // A music-video page keeps its lyrics readable without stealing the scroll position.
+        chrome.autoFollow = !(song.isVideoOrigin || song.isVideo)
         return chrome
     }
 

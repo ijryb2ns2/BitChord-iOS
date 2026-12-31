@@ -126,6 +126,7 @@ public enum TrackMatcher {
         let scored: [(Song, Int)] = candidates.compactMap { candidate in
             let got = parseTitle(candidate.title, artist: candidate.artist)
             guard sameTitle(wanted, got), wanted.versions == got.versions,
+                  !isLivePerformance(wanted, got),
                   let artist = artistScore(target.artist, candidate.artist) else { return nil }
             var duration = 0
             if let expected = target.durationSec {
@@ -161,6 +162,10 @@ public enum TrackMatcher {
         guard wanted.versions == got.versions else { return nil }
 
         let creditedArtist = artistScore(target.artist, candidate.artist)
+        // A live or concert recording is a different performance even when its runtime and artist
+        // agree. The marker check above already rejects a labelled take; this also catches a row
+        // whose title omits the word but whose credits/context describe the performance.
+        if isLivePerformance(target, candidate) { return nil }
         // A music video may carry a long visual intro. That drift is credible only when the row
         // names the same artist; duration must never make an unrelated artist into the song.
         guard let duration = durationScore(
@@ -225,6 +230,20 @@ public enum TrackMatcher {
     /// Yes/no, for the YouTube seed lookup behind autoplay and for tests.
     public static func matches(_ candidate: Song, title: String, artist: String, durationSec: Int? = nil) -> Bool {
         score(candidate, Target(title, artist, durationSec: durationSec)) != nil
+    }
+
+    /// A live performance can be labelled only in the artist/album line rather than the title.
+    /// Require a shared artist before treating that wording as a different recording, so a film
+    /// soundtrack credit such as "Live from the Soundstage" in an unrelated album is not rejected.
+    private static func isLivePerformance(_ wanted: TitleParts, _ got: TitleParts) -> Bool {
+        let liveWords: Set<String> = ["live", "concert", "tour", "touring", "performance", "现场", "現場", "演唱會", "演唱会"]
+        let wantedText = (wanted.words + wanted.context).joined(separator: " ")
+        let gotText = (got.words + got.context).joined(separator: " ")
+        let wantedLive = wanted.versions.contains { liveWords.contains($0) }
+            || liveWords.contains { wantedText.contains($0) }
+        let gotLive = got.versions.contains { liveWords.contains($0) }
+            || liveWords.contains { gotText.contains($0) }
+        return wantedLive != gotLive
     }
 
     /// Whether two runtimes differ by more than ``durationLimitSec`` — a cached or live stream that
@@ -333,6 +352,11 @@ public enum TrackMatcher {
             text = String(text[..<open])
         }
 
+        // Unbracketed official-video packaging is not a different recording. `live`, `concert`,
+        // `acoustic` and similar markers remain version identity; only promotional labels are
+        // removed from the title words.
+        text = stripOfficialVideoLabel(text)
+
         // A title and its transliteration either side of a dash: `又三郎 - Matasaburo`.
         // Recorded before the dash pass below drops one of them, and only when one half is entirely
         // Latin and the other has no Latin letters at all — `Song - 2011 Remaster` is not this.
@@ -383,6 +407,22 @@ public enum TrackMatcher {
         return TitleParts(
             words: words, core: words.joined(), versions: versions.sorted(), context: context,
             contextSegments: contextSegments, scriptHalves: scriptHalves
+        )
+    }
+
+    /// Removes unbracketed promotional video labels such as `Official Video`, `Official Music
+    /// Video` and `Video`. A standalone `Live`/`Concert` marker is deliberately left untouched.
+    private static func stripOfficialVideoLabel(_ text: String) -> String {
+        let pattern = #"\s*(?:official\s+)?(?:music\s+)?video(?:\s+official)?\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return text
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.stringByReplacingMatches(
+            in: text,
+            options: [],
+            range: range,
+            withTemplate: " "
         )
     }
 

@@ -31,6 +31,10 @@
 	<string>$(LASTFM_API_KEY)</string>
 	<key>LASTFM_API_SECRET</key>
 	<string>$(LASTFM_API_SECRET)</string>
+	<key>KARAOKE_MODEL_HOST</key>
+	<string>$(KARAOKE_MODEL_HOST)</string>
+	<key>KARAOKE_MODEL_PATH</key>
+	<string>$(KARAOKE_MODEL_PATH)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

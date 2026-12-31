@@ -95,6 +95,13 @@ public final class AudioPlayerEngine {
     public var liveRate: Float { active.player.rate }
     /// Length of ``currentItem``: the decoder's once known, else the catalogue's; 0 when unknown.
     public internal(set) var duration: TimeInterval = 0
+    /// Source timeline boundary for processors that need to drain before a trimmed outro.
+    public var currentSourceEnd: TimeInterval? { active.current?.effectiveEnd }
+    /// Identity of the actual open asset, including cache rendition and recovery replacements.
+    public var currentAssetURL: URL? {
+        guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
+        return entry.asset.url
+    }
     public internal(set) var lastError: PlaybackError?
     public internal(set) var stats: PlaybackStats?
     /// How ``currentItem``'s audio reaches the output: through the DSP tap, bit-transparent
@@ -154,6 +161,14 @@ public final class AudioPlayerEngine {
     /// A ``replaceCurrent(with:dropIfStillOpening:)`` is still working on its copy. Once it isn't,
     /// the copy either became the current item or was dropped.
     public var isSwapping: Bool { swapTask != nil }
+
+    /// Reserve a pass-through tap for an opted-in stereo effect that can start mid-track.
+    /// The signal path still reports a tap, and bypass and spatial passthrough take priority.
+    @ObservationIgnored public var standbyStereoTap = false {
+        didSet {
+            if oldValue != standbyStereoTap { audioProcessingDidChange() }
+        }
+    }
 
     /// No transitions while true: a Listen Together party (every member would start the next song
     /// at a different moment), or a version swap that owns the standby deck. Also true, whatever it

@@ -230,6 +230,7 @@ struct LyricsPanelContent: View {
 
     var body: some View {
         let picking = share?.picking ?? false
+        model.autoFollow = chrome.autoFollow
         ZStack(alignment: .bottom) {
             if lines.isEmpty {
                 emptyState
@@ -255,7 +256,17 @@ struct LyricsPanelContent: View {
                 )
             }
             LyricsTranslationDiscs(translation: translation, hasLyrics: !lines.isEmpty,
-                                   shown: chrome.active && chrome.controlsOpen && !picking)
+                                   shown: chrome.active && chrome.controlsOpen && !picking,
+                                   translationAllowed: true)
+            if settings.karaokeFeature, let session = player?.karaoke, chrome.active, !picking {
+                KaraokeLevels(session: session)
+                    .id(ObjectIdentifier(session))
+                    .opacity(chrome.controlsOpen ? 1 : 0)
+                    .allowsHitTesting(chrome.controlsOpen)
+                    .accessibilityHidden(!chrome.controlsOpen)
+                    .padding(.bottom, 52)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             // The bar arrives and leaves without a transition of its own: it is an instruction over
             // the words, and one that has to be legible the instant it is on.
             if let share, share.picking {
@@ -387,6 +398,7 @@ private struct LyricsList: View {
             // minHeight 0: without it this frame takes the list's height, not the panel's, and the
             // column overflows with the controls pushed off the screen.
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .clipped()
             // Masked before bleeding out: a mask applied after the negative padding is sized to the
             // panel's own column, which shaved the bloom and every start-aligned line's first
             // letters, and knocked the platform-drawn lines off their frames.
@@ -435,13 +447,14 @@ private struct LyricsList: View {
         var picking: Bool
         var controlsOpen: Bool
         var active: Bool
+        var autoFollow: Bool
         var track: String
         var height: CGFloat
     }
 
     private var followKey: FollowKey {
         FollowKey(focus: model.focusLine, browsing: model.browsing, picking: picking, controlsOpen: chrome.controlsOpen,
-                  active: chrome.active, track: trackKey, height: viewportHeight > 0 ? 1 : 0)
+                  active: chrome.active, autoFollow: model.autoFollow, track: trackKey, height: viewportHeight > 0 ? 1 : 0)
     }
 
     private var followTop: CGFloat { LyricsPanelMetrics.followTop(viewport: viewportHeight) }
@@ -453,7 +466,7 @@ private struct LyricsList: View {
     private func follow(_ proxy: ScrollViewProxy, catchingUp: Bool = false) {
         let focus = model.focusLine
         let gap = model.lines.indices.contains(focus) && model.lines[focus].isGap ? focus : nil
-        guard chrome.active, model.isSynced, !model.browsing, !picking, model.lines.indices.contains(focus), viewportHeight > 0 else {
+        guard chrome.active, model.autoFollow, model.isSynced, !model.browsing, !picking, model.lines.indices.contains(focus), viewportHeight > 0 else {
             // No move to ride on: the break still opens and closes, on its own.
             if gap != openGap { withAnimation(LyricMotion.settle) { openGap = gap } }
             return
@@ -1016,22 +1029,36 @@ private struct LyricsTranslationDiscs: View {
     let translation: LyricsTranslationController
     let hasLyrics: Bool
     let shown: Bool
+    let translationAllowed: Bool
+
+    @Environment(AppModel.self) private var app
+
+    private var karaokeApp: AppModel? {
+        guard let app, app.settings.karaokeFeature, !app.player.karaokeSafety.tooSlow else { return nil }
+        return app
+    }
 
     var body: some View {
         HStack {
-            LyricsTranslationDisc(
-                kind: .romanize,
-                state: translation.romanizationState,
-                showing: translation.showingRomanization,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
-            Spacer()
-            LyricsTranslationDisc(
-                kind: .translate,
-                state: translation.translationState,
-                showing: translation.showingTranslation,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.translationState) { translation.toggleTranslation() } }
+            if translationAllowed {
+                LyricsTranslationDisc(
+                    kind: .romanize,
+                    state: translation.romanizationState,
+                    showing: translation.showingRomanization,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
+                if karaokeApp == nil { Spacer() }
+                LyricsTranslationDisc(
+                    kind: .translate,
+                    state: translation.translationState,
+                    showing: translation.showingTranslation,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.translationState) { translation.toggleTranslation() } }
+            }
+            if let app = karaokeApp {
+                Spacer()
+                KaraokeControl(app: app)
+            }
         }
         .opacity(shown ? 1 : 0)
         .animation(.easeOut(duration: shown ? 0.22 : 0.16), value: shown)

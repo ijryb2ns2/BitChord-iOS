@@ -48,6 +48,76 @@ final class SearchParsingTests: XCTestCase {
         XCTAssertEqual(songs.first?.durationText, "3:03")
     }
 
+    func testOfficialMusicVideoIsClassifiedFromMusicVideoType() {
+        let response = json(#"""
+        {
+          "contents": [{
+            "musicResponsiveListItemRenderer": {
+              "playlistItemData": { "videoId": "omv-1" },
+              "flexColumns": [{
+                "musicResponsiveListItemFlexColumnRenderer": {
+                  "text": { "runs": [{ "text": "Example (Official Music Video)" }] }
+                }
+              }, {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                  "text": { "runs": [{ "text": "Example Artist • 3:45" }] }
+                }
+              }],
+              "overlay": {
+                "musicItemThumbnailOverlayRenderer": {
+                  "content": {
+                    "musicPlayButtonRenderer": {
+                      "playNavigationEndpoint": {
+                        "watchEndpoint": {
+                          "videoId": "omv-1",
+                          "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }]
+        }
+        """#)
+
+        let videos = InnerTubeParser.parseSearchPage(response, includeVideos: true).rows.compactMap(\.trackSong)
+        XCTAssertEqual(videos.count, 1)
+        XCTAssertEqual(videos.first?.videoId, "omv-1")
+        XCTAssertTrue(videos.first?.isVideo ?? false)
+        XCTAssertTrue(videos.first?.isVideoOrigin ?? false)
+
+        let songs = InnerTubeParser.parseSearchPage(response, includeVideos: false).rows.compactMap(\.trackSong)
+        XCTAssertTrue(songs.isEmpty, "the All/Songs tab must not expose an OMV as an audio row")
+    }
+
+    func testPromotedOfficialMusicVideoIsClassifiedFromWatchEndpoint() {
+        let response = json(#"""
+        {
+          "contents": [{ "musicCardShelfRenderer": {
+            "title": { "runs": [{ "text": "Example (Official Video)" }] },
+            "subtitle": { "runs": [{ "text": "Example Artist • 3:45" }] },
+            "onTap": { "watchEndpoint": {
+              "videoId": "omv-card",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+              }
+            } }
+          } }]
+        }
+        """#)
+
+        let top = InnerTubeParser.parseSearchPage(response, includeVideos: false).rows.compactMap(\.topSong)
+        XCTAssertTrue(top.isEmpty)
+
+        let videos = InnerTubeParser.parseSearchPage(response, includeVideos: true).rows.compactMap(\.topSong)
+        XCTAssertEqual(videos.map(\.videoId), ["omv-card"])
+        XCTAssertTrue(videos.first?.isVideo ?? false)
+    }
+
     func testPromotedSongKeepsEveryArtistInAPartiallyLinkedCredit() {
         let response = json(#"""
         {

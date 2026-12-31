@@ -110,7 +110,7 @@ final class AutomixModelSession: @unchecked Sendable {
     }()
     #endif
 
-    init(modelURL: URL?, threads: @escaping @Sendable () -> Int) {
+    public init(modelURL: URL?, threads: @escaping @Sendable () -> Int) {
         self.modelURL = modelURL
         self.threads = threads
     }
@@ -120,7 +120,7 @@ final class AutomixModelSession: @unchecked Sendable {
     ///
     /// The buffers are only valid inside `read`; nothing is copied out that the caller does not
     /// copy itself, because the vocal model's output alone is sixteen megabytes.
-    func run<T>(
+    public func run<T>(
         shape: [Int],
         fill: (UnsafeMutableBufferPointer<Float>) -> Void,
         read: (_ outputs: [UnsafeBufferPointer<Float>], _ input: UnsafeBufferPointer<Float>) -> T?
@@ -171,7 +171,7 @@ final class AutomixModelSession: @unchecked Sendable {
     var isConfigured: Bool { modelURL != nil && Self.isRuntimeAvailable }
 
     /// Whether a session can be opened right now (model present, runtime linked, graph parses).
-    var isAvailable: Bool {
+    public var isAvailable: Bool {
         #if canImport(OnnxRuntimeBindings)
         return openSession() != nil
         #else
@@ -207,7 +207,7 @@ final class AutomixModelSession: @unchecked Sendable {
     #endif
 
     /// Closes the session; the next ``run(shape:fill:read:)`` reopens it.
-    func release() {
+    public func release() {
         #if canImport(OnnxRuntimeBindings)
         lock.lock()
         session = nil

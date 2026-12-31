@@ -2,6 +2,17 @@ import BitChordCore
 import Lyrics
 import SwiftUI
 
+private struct OpenLyricsSourcesKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openLyricsSources: (() -> Void)? {
+        get { self[OpenLyricsSourcesKey.self] }
+        set { self[OpenLyricsSourcesKey.self] = newValue }
+    }
+}
+
 // Ports the two lyric lines the player itself draws, from ui/player/PlayerLyrics.kt:
 // CurrentLyricStrip (the current line, one line, directly above the scrubber) and
 // LyricsStatusWithChange (in its place while the lyrics are open: where they came from, and the
@@ -314,32 +325,70 @@ struct PlayerLyricsStatus: View {
     let session: LyricsSession
     var onChange: () -> Void
 
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.openLyricsSources) private var openSources
+
     var body: some View {
         HStack(spacing: 8) {
             let status = Self.status(session)
             if !status.isEmpty {
                 Text(status)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutPriority(1)
             }
+            Spacer(minLength: 4)
             Button {
                 Haptics.shared.play(.select)
                 onChange()
             } label: {
-                Text(L10n.changeLyricsProvider)
-                    .underline()
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-                    .fixedSize()
+                HStack(spacing: 5) {
+                    Text(session.selectedSource?.label ?? session.source?.label ?? L10n.lyricsProviderAutomatic)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.16), in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L10n.changeLyricsProvider)
             .accessibilityIdentifier("nowPlaying.changeLyricsProvider")
-            Spacer(minLength: 0)
+            Button {
+                Haptics.shared.play(.select)
+                openSources?()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.white.opacity(0.16), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.lyricsSources)
+            .accessibilityIdentifier("nowPlaying.lyricsSources")
+            Button {
+                Haptics.shared.play(.select)
+                settings.prioritizeSyllableSync.toggle()
+            } label: {
+                Image(systemName: settings.prioritizeSyllableSync ? "mic.fill" : "mic")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(.white.opacity(settings.prioritizeSyllableSync ? 0.28 : 0.16), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.prioritizeSyllableLyrics)
+            .accessibilityValue(settings.prioritizeSyllableSync ? L10n.enabled : L10n.off)
+            .accessibilityIdentifier("nowPlaying.syllableLyrics")
         }
-        .font(.headline)
-        .frame(height: 26)
-        .offset(y: 6)
+        .frame(height: 32)
+        .offset(y: 3)
     }
 
     /// Android's status line without the translation states (the translation lives with the

@@ -33,6 +33,8 @@ final class LyricsPanelModel {
 
     /// The row the stack arranges itself around.
     var focusLine: Int { leadLine >= 0 ? leadLine : scrollLine }
+    /// When false, the current line still highlights but the list does not move.
+    var autoFollow = true
 
     func setLines(_ lines: [LyricLine]) {
         guard lines != self.lines else { return }

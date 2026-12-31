@@ -260,6 +260,8 @@ struct SettingsScreen: View {
             SettingsRow(symbol: "slider.vertical.3", title: L10n.equalizer, subtitle: L10n.equalizerSubtitle) {
                 router.open(.equalizer)
             }
+        case .karaoke:
+            KaraokeSetting()
 
         case .theme:
             VStack(alignment: .leading, spacing: 12) {

@@ -481,25 +481,120 @@ final class YTMusicRepositoryTests: XCTestCase {
         try stub.on("search", fixture: "search_songs.json")
         let video = Song(videoId: "a5uQMwRMHcs", title: "Instant Crush", artist: "Daft Punk", isVideo: true)
         let matcher = TitleMatcher()
-        let audio = await repository.resolveAudio(for: video, using: matcher)
+        let audio = try await repository.resolveAudio(for: video, using: matcher)
         XCTAssertEqual(audio.videoId, "khnokW3Mw24")
         XCTAssertEqual(InnerTubeStub.bodyField("params", of: try XCTUnwrap(stub.requests(to: "search").first)), SearchFilter.songs.params)
         let cached = await repository.cachedAudioVersion(videoId: "a5uQMwRMHcs")
         XCTAssertEqual(cached?.videoId, "khnokW3Mw24")
-        _ = await repository.resolveAudio(for: video, using: matcher)
+        _ = try await repository.resolveAudio(for: video, using: matcher)
         XCTAssertEqual(stub.requests(to: "search").count, 1)
         // A track that isn't a video is its own audio.
         let track = Song(videoId: "khnokW3Mw24", title: "x", artist: "y")
-        let same = await repository.resolveAudio(for: track, using: matcher)
+        let same = try await repository.resolveAudio(for: track, using: matcher)
         XCTAssertEqual(same, track)
+    }
+
+    func testCrossQueryCandidatesAreRankedTogetherAfterTheFirstPageFails() async throws {
+        let first = try JSONSerialization.data(withJSONObject: [
+            "contents": [[
+                "musicResponsiveListItemRenderer": [
+                    "playlistItemData": ["videoId": "live-first"],
+                    "flexColumns": [[
+                        "musicResponsiveListItemFlexColumnRenderer": [
+                            "text": ["runs": [["text": "Instant Crush (Live)"]]]
+                        ]
+                    ], [
+                        "musicResponsiveListItemFlexColumnRenderer": [
+                            "text": ["runs": [["text": "Daft Punk • 4:00"]]]
+                        ]
+                    ]]
+                ]
+            ]]
+        ])
+        let second = try JSONSerialization.data(withJSONObject: [
+            "contents": [[
+                "musicResponsiveListItemRenderer": [
+                    "playlistItemData": ["videoId": "studio-second"],
+                    "flexColumns": [[
+                        "musicResponsiveListItemFlexColumnRenderer": [
+                            "text": ["runs": [["text": "Instant Crush"]]]
+                        ]
+                    ], [
+                        "musicResponsiveListItemFlexColumnRenderer": [
+                            "text": ["runs": [["text": "Daft Punk, Julian Casablancas • 5:37"]]]
+                        ]
+                    ]]
+                ]
+            ]]
+        ])
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/search") { request in
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            return body.contains("Instant Crush Daft Punk") ? .data(second) : .data(first)
+        }
+
+        let video = Song(videoId: "video", title: "Instant Crush", artist: "Daft Punk", durationText: "5:37", isVideo: true)
+        let matcher = TrackMatcherVersions()
+        let audio = try await repository.resolveAudio(for: video, using: matcher)
+
+        XCTAssertEqual(audio.videoId, "studio-second")
+        XCTAssertEqual(stub.requests(to: "search").count, 2)
+        let queries = stub.requests(to: "search").compactMap { InnerTubeStub.bodyField("query", of: $0) }
+        XCTAssertEqual(queries, ["Instant Crush Daft Punk", "Instant Crush"])
+    }
+
+    func testFallbackQueriesStartTogetherAfterTheFirstPageAnswers() async throws {
+        let first = Self.searchJSON(videoId: "live-first", title: "Instant Crush (Live)", artist: "Daft Punk")
+        let second = Self.searchJSON(videoId: "studio-second", title: "Instant Crush", artist: "Daft Punk", duration: "5:37")
+        let secondStarted = expectation(description: "second query starts before first response")
+        let releaseFirst = expectation(description: "first response is released")
+
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/search") { request in
+            let query = InnerTubeStub.bodyField("query", of: request) ?? ""
+            if query == "Instant Crush Daft Punk" {
+                return .data(first)
+            }
+            secondStarted.fulfill()
+            await fulfillment(of: [releaseFirst], timeout: 2)
+            return .data(second)
+        }
+
+        let video = Song(videoId: "video", title: "Instant Crush", artist: "Daft Punk", durationText: "5:37", isVideo: true)
+        let task = Task {
+            try await repository.resolveAudio(for: video, using: TrackMatcherVersions())
+        }
+        await fulfillment(of: [secondStarted], timeout: 2)
+        releaseFirst.fulfill()
+        let audio = await task.value
+
+        XCTAssertEqual(audio.videoId, "studio-second")
+        let queries = stub.requests(to: "search").compactMap { InnerTubeStub.bodyField("query", of: $0) }
+        XCTAssertEqual(queries, ["Instant Crush Daft Punk", "Instant Crush"])
+    }
+
+    func testFirstQueryFailureStillRunsFallbackQueries() async throws {
+        let second = Self.searchJSON(videoId: "studio-second", title: "Instant Crush", artist: "Daft Punk", duration: "5:37")
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/search") { request in
+            let query = InnerTubeStub.bodyField("query", of: request) ?? ""
+            if query == "Instant Crush Daft Punk" {
+                return .failure(.notConnectedToInternet)
+            }
+            return .data(second)
+        }
+
+        let video = Song(videoId: "video", title: "Instant Crush", artist: "Daft Punk", durationText: "5:37", isVideo: true)
+        let audio = try await repository.resolveAudio(for: video, using: TrackMatcherVersions())
+
+        XCTAssertEqual(audio.videoId, "studio-second")
+        let queries = stub.requests(to: "search").compactMap { InnerTubeStub.bodyField("query", of: $0) }
+        XCTAssertEqual(queries, ["Instant Crush Daft Punk", "Instant Crush"])
     }
 
     func testNoVideoVersionIsRememberedToo() async throws {
         try stub.on("search", fixture: "search_videos.json")
         let track = Song(videoId: "khnokW3Mw24", title: "No such video", artist: "Nobody")
-        let none = await repository.resolveVideo(for: track, using: TitleMatcher())
+        let none = try await repository.resolveVideo(for: track, using: TitleMatcher())
         XCTAssertNil(none)
-        _ = await repository.resolveVideo(for: track, using: TitleMatcher())
+        _ = try await repository.resolveVideo(for: track, using: TitleMatcher())
         XCTAssertEqual(stub.requests(to: "search").count, 1)
     }
 
@@ -508,13 +603,13 @@ final class YTMusicRepositoryTests: XCTestCase {
     func testAFailedAudioLookupIsNotRememberedAsAMiss() async throws {
         stub.on("search", "{}", status: 500)
         let video = Song(videoId: "a5uQMwRMHcs", title: "Instant Crush", artist: "Daft Punk", isVideo: true)
-        let unanswered = await repository.resolveAudio(for: video, using: TitleMatcher())
+        let unanswered = try await repository.resolveAudio(for: video, using: TitleMatcher())
         XCTAssertEqual(unanswered, video)
         let cachedAfterFailure = await repository.cachedAudioVersion(videoId: video.videoId)
         XCTAssertNil(cachedAfterFailure)
 
         try stub.on("search", fixture: "search_songs.json")
-        let answered = await repository.resolveAudio(for: video, using: TitleMatcher())
+        let answered = try await repository.resolveAudio(for: video, using: TitleMatcher())
         XCTAssertEqual(answered.videoId, "khnokW3Mw24")
         XCTAssertEqual(stub.requests(to: "search").count, 2, "the failed lookup was asked again, not served from a miss cache")
     }
@@ -522,11 +617,11 @@ final class YTMusicRepositoryTests: XCTestCase {
     func testAFailedVideoLookupIsNotRememberedAsAMiss() async throws {
         stub.on("search", "{}", status: 500)
         let track = Song(videoId: "khnokW3Mw24", title: "No such video", artist: "Nobody")
-        let unanswered = await repository.resolveVideo(for: track, using: TitleMatcher())
+        let unanswered = try await repository.resolveVideo(for: track, using: TitleMatcher())
         XCTAssertNil(unanswered)
 
         try stub.on("search", fixture: "search_videos.json")
-        _ = await repository.resolveVideo(for: track, using: TitleMatcher())
+        _ = try await repository.resolveVideo(for: track, using: TitleMatcher())
         XCTAssertEqual(stub.requests(to: "search").count, 2, "the failed lookup was asked again, not served from a miss cache")
     }
 
@@ -534,14 +629,14 @@ final class YTMusicRepositoryTests: XCTestCase {
     /// later resolve of the same video with proper metadata still searches.
     func testASongWithNoSearchQueryDoesNotPoisonTheVersionCache() async throws {
         let placeholder = Song(videoId: "a5uQMwRMHcs", title: "", artist: "", isVideo: true)
-        _ = await repository.resolveAudio(for: placeholder, using: NoQueryMatcher())
+        _ = try await repository.resolveAudio(for: placeholder, using: NoQueryMatcher())
         let cached = await repository.cachedAudioVersion(videoId: placeholder.videoId)
         XCTAssertNil(cached)
         XCTAssertTrue(stub.requests(to: "search").isEmpty)
 
         try stub.on("search", fixture: "search_songs.json")
         let full = Song(videoId: "a5uQMwRMHcs", title: "Instant Crush", artist: "Daft Punk", isVideo: true)
-        let audio = await repository.resolveAudio(for: full, using: TitleMatcher())
+        let audio = try await repository.resolveAudio(for: full, using: TitleMatcher())
         XCTAssertEqual(audio.videoId, "khnokW3Mw24")
         XCTAssertEqual(stub.requests(to: "search").count, 1)
     }
@@ -564,6 +659,34 @@ final class YTMusicRepositoryTests: XCTestCase {
         }.joined(separator: ",")
     }
 
+    nonisolated static func searchJSON(
+        videoId: String,
+        title: String,
+        artist: String,
+        duration: String = "4:00"
+    ) -> Data {
+        let object: [String: Any] = [
+            "contents": [[
+                "musicResponsiveListItemRenderer": [
+                    "playlistItemData": ["videoId": videoId],
+                    "flexColumns": [
+                        [
+                            "musicResponsiveListItemFlexColumnRenderer": [
+                                "text": ["runs": [["text": title]]]
+                            ]
+                        ],
+                        [
+                            "musicResponsiveListItemFlexColumnRenderer": [
+                                "text": ["runs": [["text": "\(artist) • \(duration)"]]]
+                            ]
+                        ]
+                    ]
+                ]
+            ]]
+        ]
+        return try! JSONSerialization.data(withJSONObject: object)
+    }
+
     nonisolated static func playlistPage(ids: [String], continuation: String) -> String {
         #"{"contents":{"twoColumnBrowseResultsRenderer":{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[\#(rows(ids)),{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"\#(continuation)"}}}}]}}]}}}}}"#
     }
@@ -578,6 +701,21 @@ private struct TitleMatcher: SongVersionMatching {
     func searchQueries(for song: Song) -> [String] { ["\(song.title) \(song.artist)"] }
     func bestMatch(among candidates: [Song], for song: Song) -> Song? {
         candidates.first { $0.title.localizedCaseInsensitiveContains(song.title) && $0.artist.localizedCaseInsensitiveContains(song.artist) }
+    }
+}
+
+/// Uses the production matcher's query and scoring rules without the app target's adapter.
+private struct TrackMatcherVersions: SongVersionMatching {
+    func searchQueries(for song: Song) -> [String] {
+        TrackMatcher.queries(TrackMatcher.targetOf(song))
+    }
+
+    func bestMatch(among candidates: [Song], for song: Song) -> Song? {
+        TrackMatcher.best(candidates, TrackMatcher.targetOf(song))
+    }
+
+    func bestOfficialAudio(forVideo song: Song, among candidates: [Song]) -> Song? {
+        TrackMatcher.bestOfficialAudioForVideo(candidates, TrackMatcher.targetOf(song))
     }
 }
 

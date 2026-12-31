@@ -331,7 +331,12 @@ final class HomeFeedTests: XCTestCase {
     func testASongCardIsCreditedToItsArtistAndACollectionOpensByItsBrowseId() {
         let song = ShelfItem(title: "Crush", subtitle: "Song • Chelsea Wolfe • 2.1M plays", thumbnailUrl: nil, videoId: "v1", browseId: nil)
         XCTAssertEqual(song.shelfSong?.artist, "Chelsea Wolfe")
+        XCTAssertFalse(song.shelfSong?.isVideo ?? true)
         XCTAssertNil(song.shelfBrowseItem)
+
+        let video = ShelfItem(title: "Official Song", subtitle: "Artist • 3:45", thumbnailUrl: nil, videoId: "v2", browseId: nil, isVideo: true)
+        XCTAssertEqual(video.shelfSong?.videoId, "v2")
+        XCTAssertTrue(video.shelfSong?.isVideo ?? false)
 
         let album = ShelfItem(title: "Birth of Violence", subtitle: "Album • Chelsea Wolfe", thumbnailUrl: nil, videoId: nil, browseId: "MPREb_x")
         XCTAssertNil(album.shelfSong)

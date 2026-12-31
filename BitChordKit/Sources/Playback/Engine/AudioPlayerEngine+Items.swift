@@ -131,6 +131,9 @@ extension AudioPlayerEngine {
         case .dolbyAtmos:
             return .spatialPassthrough
         case .lossless:
+            if standbyStereoTap, entry.trackFormat.channels == 2, entry.audioTrack != nil {
+                return .processed
+            }
             let alters = deck.binding.processor?.altersSignal(for: entry.item, loudnessDb: entry.loudnessDb) ?? false
             return alters ? .processed : .bitTransparent
         case .lossy:

@@ -445,6 +445,27 @@ final class TrackMatcherTests: XCTestCase {
         XCTAssertFalse(matches(song("東京", "Artist"), "東京 (ﾗｲﾌﾞ)", "Artist"))
     }
 
+    func testLivePerformanceContextDoesNotMatchTheStudioRecording() {
+        let target = TrackMatcher.Target("Sunflower", "Post Malone", durationSec: 158)
+        let studio = song("Sunflower", "Post Malone, Swae Lee", "2:38")
+        let live = song("Sunflower (Live at Madison Square Garden)", "Post Malone, Swae Lee", "2:38")
+        let concert = song("Sunflower — Concert Performance", "Post Malone, Swae Lee", "2:38")
+
+        XCTAssertEqual(TrackMatcher.best([live, concert, studio], target), studio)
+        XCTAssertNil(TrackMatcher.score(live, target))
+        XCTAssertNil(TrackMatcher.score(concert, target))
+        XCTAssertTrue(TrackMatcher.score(studio, target) != nil)
+    }
+
+    func testOfficialVideoPackagingDoesNotCreateAVersionMarker() {
+        let target = TrackMatcher.Target("Blinding Lights", "The Weeknd", durationSec: 200, isVideo: true)
+        let officialVideo = song("Blinding Lights (Official Music Video)", "The Weeknd", "3:20")
+        let audio = song("Blinding Lights", "The Weeknd", "3:20")
+
+        XCTAssertEqual(TrackMatcher.bestOfficialAudioForVideo([officialVideo, audio], target), audio)
+        XCTAssertTrue(TrackMatcher.score(officialVideo, target) != nil)
+    }
+
     func testAnIdeographicSpaceSeparatesWords() {
         XCTAssertEqual(TrackMatcher.queries(TrackMatcher.Target("ヨルシカ　又三郎", "")), ["ヨルシカ 又三郎"])
     }

@@ -287,7 +287,7 @@ public final class YTMusicRepository: Sendable {
     /// the prefetcher and the eventual player switch agree on the same rendition; a lookup whose
     /// search failed is not an answer and is asked again. Search already drops video rows outside
     /// the Videos filter, so every candidate is audio-only.
-    public func resolveAudio(for song: Song, using matcher: some SongVersionMatching) async -> Song {
+    public func resolveAudio(for song: Song, using matcher: some SongVersionMatching) async throws -> Song {
         guard song.isVideo else { return song }
         if let cached = await caches.audioVersion(song.videoId) { return cached }
         // A search that throws is not an answer, so its empty list must not become the remembered
@@ -295,16 +295,22 @@ public final class YTMusicRepository: Sendable {
         // own audio for the rest of the session. A song with no usable title asks nothing, and is
         // likewise not an answer.
         let queries = matcher.searchQueries(for: song)
-        var everyQueryAnswered = !queries.isEmpty
-        for query in queries {
-            guard let results = try? await search(query: query, filter: .songs) else {
-                everyQueryAnswered = false
-                continue
-            }
-            let candidates = results.compactMap { result -> Song? in
-                if case .track(let found) = result { return found }
-                return nil
-            }
+        let pages: [VersionSearchPage]
+        do {
+            pages = try await searchVersionPages(
+                queries: queries,
+                filter: .songs,
+                candidate: { results in
+                    results.compactMap(\.song)
+                }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        }
+        var allCandidates: [Song] = []
+        for page in pages {
+            guard case .success(let query, let candidates) = page else { continue }
+            allCandidates.append(contentsOf: candidates)
             if let match = matcher.bestMatch(among: candidates, for: song) {
                 DebugLog.d(Self.log, "audio switch: '\(song.title)' -> '\(match.title)' (\(query))")
                 await caches.storeAudioVersion(match, for: song.videoId)
@@ -318,8 +324,16 @@ public final class YTMusicRepository: Sendable {
                 return match
             }
         }
+        // The first query can be dominated by live/cover uploads. Re-rank every successful page
+        // together before giving up, rather than treating an unsuitable first page as final.
+        if let match = matcher.bestMatch(among: allCandidates, for: song)
+            ?? matcher.bestOfficialAudio(forVideo: song, among: allCandidates) {
+            DebugLog.d(Self.log, "audio switch: cross-query match '\(song.title)' -> '\(match.title)'")
+            await caches.storeAudioVersion(match, for: song.videoId)
+            return match
+        }
         DebugLog.w(Self.log, "audio switch: no official song match for '\(song.title)' by '\(song.artist)'")
-        if everyQueryAnswered {
+        if pages.allSatisfy({ if case .success = $0 { return true } else { return false } }) {
             await caches.storeAudioVersion(song, for: song.videoId)
         }
         return song
@@ -327,33 +341,109 @@ public final class YTMusicRepository: Sendable {
 
     /// The inverse of ``resolveAudio(for:using:)``: the music video of a catalogue track, or nil when
     /// there isn't one (remembered, unless the search itself failed).
-    public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
+    public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async throws -> Song? {
         guard !song.isVideo else { return nil }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
         // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
         // query and every query actually answered.
         let queries = matcher.searchQueries(for: song)
-        var everyQueryAnswered = !queries.isEmpty
-        for query in queries {
-            guard let results = try? await search(query: query, filter: .videos) else {
-                everyQueryAnswered = false
-                continue
-            }
-            let candidates = results.compactMap { result -> Song? in
-                if case .track(let found) = result { return found }
-                return nil
-            }
+        let pages: [VersionSearchPage]
+        do {
+            pages = try await searchVersionPages(
+                queries: queries,
+                filter: .videos,
+                candidate: { results in results.compactMap(\.song) }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        }
+        var allCandidates: [Song] = []
+        for page in pages {
+            guard case .success(let query, let candidates) = page else { continue }
+            allCandidates.append(contentsOf: candidates)
             if let match = matcher.bestMatch(among: candidates, for: song) {
                 DebugLog.d(Self.log, "video switch: '\(song.title)' -> '\(match.title)' (\(query))")
                 await caches.storeVideoVersion(match, for: song.videoId)
                 return match
             }
         }
+        if let match = matcher.bestMatch(among: allCandidates, for: song) {
+            DebugLog.d(Self.log, "video switch: cross-query match '\(song.title)' -> '\(match.title)'")
+            await caches.storeVideoVersion(match, for: song.videoId)
+            return match
+        }
         DebugLog.w(Self.log, "video switch: no video match for '\(song.title)' by '\(song.artist)'")
-        if everyQueryAnswered {
+        if pages.allSatisfy({ if case .success = $0 { return true } else { return false } }) {
             await caches.storeVideoVersion(nil, for: song.videoId)
         }
         return nil
+    }
+
+    private enum VersionSearchPage: Sendable {
+        case success(query: String, candidates: [Song])
+        case failure(query: String)
+
+        var query: String {
+            switch self {
+            case .success(let query, _), .failure(let query): return query
+            }
+        }
+    }
+
+    /// Runs the most specific query first. If it answers without a usable match, the remaining
+    /// queries start together instead of waiting for each network round trip. A failed query stays
+    /// a failure: callers must not turn it into a remembered "no version" answer.
+    private func searchVersionPages(
+        queries: [String],
+        filter: SearchFilter,
+        candidate: @Sendable ([SearchResult]) -> [Song]
+    ) async throws -> [VersionSearchPage] {
+        guard let first = queries.first else { return [] }
+        let remaining = Array(queries.dropFirst())
+
+        func fallbackPages() async -> [VersionSearchPage] {
+            guard !remaining.isEmpty else { return [] }
+            return await withTaskGroup(of: VersionSearchPage.self) { group in
+                for query in remaining {
+                    group.addTask {
+                        do {
+                            let results = try await self.search(query: query, filter: filter)
+                            return .success(query: query, candidates: candidate(results))
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            return .failure(query: query)
+                        }
+                    }
+                }
+
+                var pages: [VersionSearchPage] = []
+                do {
+                    for try await page in group {
+                        pages.append(page)
+                    }
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
+                pages.sort { lhs, rhs in
+                    guard let lhsIndex = queries.firstIndex(of: lhs.query),
+                          let rhsIndex = queries.firstIndex(of: rhs.query) else { return false }
+                    return lhsIndex < rhsIndex
+                }
+                return pages
+            }
+        }
+
+        do {
+            let results = try await search(query: first, filter: filter)
+            let firstPage = VersionSearchPage.success(query: first, candidates: candidate(results))
+            return [firstPage] + await fallbackPages()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return [.failure(query: first)] + await fallbackPages()
+        }
     }
 
     // MARK: - Account

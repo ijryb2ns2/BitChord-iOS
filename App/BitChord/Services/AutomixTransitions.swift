@@ -36,8 +36,9 @@ struct AutomixPairStatus: Hashable {
 /// Automix's planner behind Playback's ``TransitionPlanning``.
 ///
 /// Before analysis lands, or when the evidence supports nothing better, the planner answers with
-/// the plain equal-power fade of the fallback length — the crossfade stays the floor. A pair
-/// involving a video row never reaches here (the engine keeps those to the plain crossfade).
+/// the plain equal-power fade of the fallback length — the crossfade stays the floor. Music-video
+/// rows reach here too: their audio is analyzed and mixed, while the video surface follows the
+/// same transition timing.
 @MainActor
 @Observable
 final class AutomixTransitionPlanner: TransitionPlanning {

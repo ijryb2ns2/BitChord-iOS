@@ -28,8 +28,10 @@ final class NowPlayingScreenTests: XCTestCase {
         panes.showMain()
         XCTAssertEqual(panes.pane, .main)
         panes.toggleQueue()
+        XCTAssertTrue(panes.deckShown(picking: false), "the queue keeps its mode row")
         panes.toggleQueue()
         XCTAssertEqual(panes.pane, .main)
+        XCTAssertTrue(panes.deckShown(picking: false))
     }
 
     func testThePlayerReopensOnTheSurfaceItWasLeftOn() {
@@ -67,6 +69,49 @@ final class NowPlayingScreenTests: XCTestCase {
         XCTAssertTrue(model.panes.deckShown(picking: false))
         model.panes.openLyrics()
         XCTAssertTrue(model.lyricsPanelChrome.controlsOpen)
+    }
+
+    func testVideoOriginLyricsDoNotAutoFollowOnEitherLayout() {
+        var video = Song(videoId: "mv", title: "MV", artist: "Artist")
+        video.isVideo = true
+        video.isVideoOrigin = true
+        let model = NowPlayingModel()
+        model.panes.openLyrics()
+
+        let portrait = PortraitPlayer(
+            song: video,
+            model: model,
+            size: CGSize(width: 393, height: 852),
+            insets: .zero
+        )
+        XCTAssertFalse(portrait.lyricsChrome.autoFollow)
+
+        let landscape = LandscapePlayer(
+            song: video,
+            model: model,
+            size: CGSize(width: 852, height: 393)
+        )
+        XCTAssertFalse(landscape.lyricsChrome.autoFollow)
+
+        var audio = Song(videoId: "audio", title: "Audio", artist: "Artist")
+        audio.isVideoOrigin = true
+        let converted = PortraitPlayer(
+            song: audio,
+            model: model,
+            size: CGSize(width: 393, height: 852),
+            insets: .zero
+        )
+        XCTAssertFalse(converted.lyricsChrome.autoFollow)
+
+        let ordinary = Song(videoId: "ordinary", title: "Ordinary", artist: "Artist")
+        XCTAssertTrue(
+            PortraitPlayer(
+                song: ordinary,
+                model: model,
+                size: CGSize(width: 393, height: 852),
+                insets: .zero
+            ).lyricsChrome.autoFollow
+        )
     }
 
     /// The idle wait is Android's: five seconds, then the deck stands down for the words.

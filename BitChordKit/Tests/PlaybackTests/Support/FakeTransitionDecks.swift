@@ -59,6 +59,7 @@ final class FakeCrossfadeHost: CrossfadeHost {
     var mixInProgress = false
     var window: TransitionWindow?
     var windowUpdates = 0
+    var videoTransitionHandler: VideoTransitionHandling?
 
     var activeTransitionDeck: TransitionDeck { active }
     var standbyTransitionDeck: TransitionDeck { standby }
@@ -129,6 +130,41 @@ final class FakeCrossfadeHost: CrossfadeHost {
     static func item(_ id: String, duration: TimeInterval? = nil, videoOrigin: Bool = false) -> PlayableItem {
         PlayableItem(id: id, title: id, artist: "Artist", duration: duration, source: .file(URL(fileURLWithPath: "/tmp/\(id).caf")), isVideoOrigin: videoOrigin)
     }
+}
+
+@MainActor
+final class RecordingVideoTransitionHandler: VideoTransitionHandling {
+    struct Event: Equatable {
+        enum Kind: Equatable { case begin, start, progress, finish, cancel }
+        let kind: Kind
+        let outgoingID: String?
+        let incomingID: String?
+        let cue: TimeInterval?
+        let progress: Double?
+    }
+
+    var events: [Event] = []
+
+    func videoTransitionDidBegin(outgoing: PlayableItem, incoming: PlayableItem, cue: TimeInterval) {
+        events.append(Event(kind: .begin, outgoingID: outgoing.id, incomingID: incoming.id, cue: cue, progress: nil))
+    }
+
+    func videoTransitionDidStart(incoming: PlayableItem, cue: TimeInterval) {
+        events.append(Event(kind: .start, outgoingID: nil, incomingID: incoming.id, cue: cue, progress: nil))
+    }
+
+    func videoTransitionDidProgress(_ progress: Double, incoming: PlayableItem) {
+        events.append(Event(kind: .progress, outgoingID: nil, incomingID: incoming.id, cue: nil, progress: progress))
+    }
+
+    func videoTransitionDidFinish(incoming: PlayableItem?) {
+        events.append(Event(kind: .finish, outgoingID: nil, incomingID: incoming?.id, cue: nil, progress: nil))
+    }
+
+    func videoTransitionDidCancel() {
+        events.append(Event(kind: .cancel, outgoingID: nil, incomingID: nil, cue: nil, progress: nil))
+    }
+}
 
     /// A host mid-way through a 30 s track, playing, with a 30 s track queued after it.
     static func playing(duration: TimeInterval = 30, incoming: TimeInterval = 30) -> FakeCrossfadeHost {

@@ -26,6 +26,7 @@ struct SongActionsSheet: View {
     @State private var pickingSleepTimer = false
     @State private var links: Song?
     @State private var resolvingLinks = false
+    @State private var confirmingKaraokeDownload = false
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -65,6 +66,12 @@ struct SongActionsSheet: View {
             await store.loadSongMenu(song.videoId)
         }
         .task(id: song.videoId) { await resolveLinksIfNeeded() }
+        .alert(L10n.karaokeDownload, isPresented: $confirmingKaraokeDownload) {
+            Button(L10n.cancel, role: .cancel) {}
+            Button(L10n.karaokeConfirm) { downloadAndStartKaraoke() }
+        } message: {
+            Text(L10n.karaokeExplain)
+        }
         .onDisappear {
             // A failure is worth stating once, not again next week.
             if case .failed = store.service.downloadState(song.videoId) { store.service.dismissDownloadFailure(song.videoId) }
@@ -162,6 +169,17 @@ struct SongActionsSheet: View {
                 model.router.present(.songInfo(song))
             }
         }
+        if fromPlayer, model.settings.karaokeFeature {
+            SheetActionRow(
+                symbol: karaokeRowSymbol,
+                label: karaokeRowLabel,
+                value: karaokeStatus,
+                accent: palette.accentColor,
+                identifier: "songActions.karaoke"
+            ) {
+                toggleKaraoke()
+            }
+        }
         if fromPlayer {
             SheetActionRow(symbol: AppSymbol.sleepTimer, label: L10n.sleepTimer, value: sleepTimerStatus,
                            accent: palette.accentColor, identifier: "songActions.sleepTimer") {
@@ -220,7 +238,9 @@ struct SongActionsSheet: View {
             }
             if offersVersion {
                 SheetActionRow(symbol: song.isVideo ? AppSymbol.musicNote : "video",
-                               label: song.isVideo ? L10n.convertToAudio : L10n.convertToVideo, accent: palette.accentColor) {
+                               label: song.isVideo ? L10n.convertToAudio : L10n.convertToVideo,
+                               accent: palette.accentColor,
+                               enabled: !player.isSwappingVersion) {
                     close()
                     Task { await player.switchVersion() }
                 }
@@ -256,6 +276,72 @@ struct SongActionsSheet: View {
         guard let remaining = player.sleepTimerRemaining else { return nil }
         let seconds = Int(remaining.rounded(.up))
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private var karaokeRowSymbol: String {
+        if player.karaoke != nil { return "mic.slash.fill" }
+        if model.karaokeDownloadProgress != nil { return "arrow.down.circle" }
+        return "mic.fill"
+    }
+
+    private var karaokeRowLabel: String {
+        if player.karaoke != nil { return L10n.karaokeStop }
+        if model.karaokeDownloadProgress != nil { return L10n.karaokeDownloading }
+        return L10n.karaokeStart
+    }
+
+    private var karaokeStatus: String? {
+        if let session = player.karaoke {
+            return session.ready ? L10n.karaokeReady : L10n.karaokePreparing
+        }
+        if let progress = model.karaokeDownloadProgress {
+            return "\(Int((progress * 100).rounded()))%"
+        }
+        if model.karaokeDownloadError != nil { return L10n.karaokeDownloadFailed }
+        return nil
+    }
+
+    private func toggleKaraoke() {
+        if let session = player.karaoke {
+            session.stop()
+            return
+        }
+        if model.karaokeDownloadProgress != nil { return }
+        if let reason = player.karaokeSafety.startFailure {
+            player.notice = QueueNotice(message: L10n.tr(reason), symbol: "mic.slash")
+            return
+        }
+        if model.karaokeModel.isInstalled {
+            startKaraoke()
+        } else {
+            confirmingKaraokeDownload = true
+        }
+    }
+
+    private func downloadAndStartKaraoke() {
+        Task {
+            do {
+                try await model.downloadKaraokeModel()
+                startKaraoke()
+            } catch is CancellationError {
+                // The partial download remains available for a later retry.
+            } catch {
+                player.notice = QueueNotice(message: L10n.karaokeDownloadFailed, symbol: "mic.slash")
+            }
+        }
+    }
+
+    private func startKaraoke() {
+        var mix = KaraokeMix()
+        mix.vocals = model.settings.karaokeVocals
+        mix.drums = model.settings.karaokeDrums
+        mix.bass = model.settings.karaokeBass
+        mix.instruments = model.settings.karaokeInstruments
+        guard model.startKaraoke(mix: mix) else {
+            player.notice = QueueNotice(message: L10n.karaokeNotOnOutput, symbol: "mic.slash")
+            return
+        }
+        close()
     }
 
     /// Only the player's copy of a track is ever missing its album and artist ids and backfills them

@@ -14,6 +14,7 @@ struct LyricsPanelChrome {
     /// Whether the player's controls are showing under the panel. The translate and romanize
     /// discs ride on them, and a tap on the lower half brings them back when they're away.
     var controlsOpen = true
+    var onKaraokeInteraction: (Bool) -> Void = { _ in }
     var onRevealControls: () -> Void = {}
     var onHideControls: () -> Void = {}
     /// Whether the list is mid-scroll, so the player can stand down its own swipe gestures.
@@ -25,6 +26,8 @@ struct LyricsPanelChrome {
     /// The list's height when the controls are away, for a player that slides them. The list keeps
     /// it while they move and only its visible edge follows them. Nil: the list fills the panel.
     var listHeight: CGFloat?
+    /// Keep the current line in view automatically. Video playback can use a static lyric page.
+    var autoFollow: Bool = true
 }
 
 private struct LyricsPanelChromeKey: EnvironmentKey {

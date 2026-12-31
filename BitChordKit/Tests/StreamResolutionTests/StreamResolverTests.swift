@@ -143,6 +143,24 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertEqual(length, 3_449_447)
     }
 
+    func testVideoStreamUsesSeparateCacheAndPicksCompatible1080p() async throws {
+        let youtube = FakeYouTube()
+        let resolver = youtube.resolver(catalog: [.visionOS])
+        let first = try await resolver.resolveVideoStream(video)
+        XCTAssertEqual(first.itag, 137)
+        XCTAssertEqual(first.width, 1920)
+        XCTAssertEqual(first.height, 1080)
+
+        let playerRequests = youtube.playerRequests.count
+        let second = try await resolver.resolveVideoStream(video)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(youtube.playerRequests.count, playerRequests)
+
+        // Audio resolution has its own cache and is not populated by the video lookup.
+        let audio = try await resolver.resolve(video)
+        XCTAssertEqual(audio.itag, 140)
+    }
+
     // MARK: Permanent verdicts
 
     private func ageGated() -> FakeYouTube {

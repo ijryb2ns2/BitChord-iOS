@@ -95,6 +95,26 @@ final class FeedFixtureParsingTests: XCTestCase {
         XCTAssertNil(shelves[0].items[1].browseId)
     }
 
+    func testOfficialVideoCardIsClassifiedAndPreservedForExplicitVideoSurfaces() {
+        let response = json(#"""
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Top picks"}]}}},
+            "contents":[{"musicTwoRowItemRenderer":{
+              "title":{"runs":[{"text":"Official Song"}]},
+              "subtitle":{"runs":[{"text":"Artist • 3:45"}]},
+              "thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"u","width":400,"height":225}]}}},
+              "navigationEndpoint":{"watchEndpoint":{
+                "videoId":"omv-card",
+                "watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}
+              }}
+            }}]}}]}}}}]}}}
+        """#)
+        let shelves = InnerTubeParser.parseHome(response)
+        let card = try XCTUnwrap(shelves.first?.items.first)
+        XCTAssertEqual(card.videoId, "omv-card")
+        XCTAssertTrue(card.isVideo)
+    }
+
     func testAChartOfArtistsIsKeptAsArtistCards() {
         let response = json(#"""
         {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
@@ -243,6 +263,33 @@ final class PageFixtureParsingTests: XCTestCase {
         XCTAssertNil(page.sections[0].moreBrowseId)
         XCTAssertEqual(page.sections[0].items.first?.browseId, "MPREb_OgeEnoHTsCm")
         XCTAssertEqual(page.sections[4].items.first?.browseId, "UC3V5kzHK2r4rbbXlf4OpFmw")
+    }
+
+    func testArtistTopSongsKeepOfficialVideoClassification() {
+        let response = json(#"""
+        {"header":{"musicImmersiveHeaderRenderer":{
+          "title":{"runs":[{"text":"Artist"}]},
+          "foregroundThumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"cover"}]}}}
+        }},
+        "contents":[{"sectionListRenderer":{"contents":[
+          {"musicShelfRenderer":{"title":{"runs":[{"text":"Top songs"}]},
+            "contents":[{"musicResponsiveListItemRenderer":{
+              "playlistItemData":{"videoId":"artist-omv"},
+              "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Official Song"}]}}},
+                             {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist • 3:45"}]}}}],
+              "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{
+                "playNavigationEndpoint":{"watchEndpoint":{
+                  "videoId":"artist-omv",
+                  "watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}
+                }}
+              }}}}
+            }}]}}
+        ]}}]}
+        """#)
+        let page = InnerTubeParser.parseArtistPage(response)
+        XCTAssertEqual(page.songs.map(\.videoId), ["artist-omv"])
+        XCTAssertTrue(page.songs.first?.isVideo ?? false)
+        XCTAssertTrue(page.songs.first?.isVideoOrigin ?? false)
     }
 
     func testTheArtistsNameAndPictureComeFromEitherHeaderShape() {

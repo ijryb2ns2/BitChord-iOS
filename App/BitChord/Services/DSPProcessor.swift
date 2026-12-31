@@ -1,4 +1,5 @@
 import AudioDSP
+import Automix
 import AVFoundation
 import BitChordCore
 import os
@@ -112,6 +113,7 @@ extension AudioDSPSettings {
 /// One deck's DSP: the AudioDSP chain behind Playback's processor protocol.
 final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     let chain: DSPChain
+    let karaoke = KaraokeMixer()
     private let facts: StreamFactsBook
     /// Settings as last applied, read on the main actor to answer ``altersSignal(for:loudnessDb:)``.
     private let state = OSAllocatedUnfairLock(initialState: (settings: AudioDSPSettings(), automix: false))
@@ -134,6 +136,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     func beginItem(_ item: PlayableItem, loudnessDb: Double?) {
+        karaoke.begin(item: item.id)
         let figure = loudnessDb ?? facts.loudness(for: item)
         _ = began.withLockIfAvailable { $0 = (item.trackID, figure != nil) }
         chain.loudness.setTrackLoudness(figure)
@@ -157,6 +160,17 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     func process(_ buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int, format: AudioTapFormat, timing: AudioTapTiming) {
+        if karaoke.needsRender, let audio = DSPChannels(bufferList: buffers.unsafeMutablePointer, frameCount: frameCount) {
+            karaoke.render(
+                audio,
+                rate: format.sampleRate,
+                position: timing.sourceFramePosition,
+                end: timing.sourceFramePosition.flatMap { start in
+                    timing.sourceFrameCount.map { start + $0 }
+                },
+                isEndOfStream: timing.isEndOfStream
+            )
+        }
         chain.process(bufferList: buffers.unsafeMutablePointer, frameCount: frameCount,
                       sourceFramePosition: timing.sourceFramePosition, sourceFrameCount: timing.sourceFrameCount)
         if timing.isEndOfStream { chain.finish() }
@@ -171,6 +185,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     func reset() {
+        karaoke.reset()
         chain.reset()
     }
 
@@ -179,7 +194,8 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     /// this is false plays with no tap, so the pipeline dialog can honestly say "unaltered".
     func altersSignal(for item: PlayableItem, loudnessDb: Double?) -> Bool {
         let (settings, automix) = state.withLock { $0 }
-        return Self.alters(settings: settings, automix: automix, loudnessDb: loudnessDb ?? facts.loudness(for: item))
+        return karaoke.targets(item.id)
+            || Self.alters(settings: settings, automix: automix, loudnessDb: loudnessDb ?? facts.loudness(for: item))
     }
 
     static func alters(settings: AudioDSPSettings, automix: Bool, loudnessDb: Double?) -> Bool {

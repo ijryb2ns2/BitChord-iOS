@@ -130,13 +130,14 @@ struct PlayerCredits: View {
                     Haptics.shared.play(liked ? .toggleOff : .toggleOn)
                     player.toggleLike(song)
                 } label: {
-                    PlayerCircleGlyph(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, active: liked)
+                    PlayerCircleGlyph(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, active: liked,
+                                      glyphSize: 14, discSize: compact ? 34 : 36)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(liked ? L10n.removeFromLiked : L10n.like)
                 .accessibilityIdentifier("nowPlaying.like")
             }
-            PlayerMenuButton(model: model)
+            PlayerMenuButton(model: model, discSize: compact ? 34 : 36)
         }
         .frame(height: compact ? NowPlayingLayout.thumbSize : NowPlayingLayout.headerHeight)
     }
@@ -195,6 +196,7 @@ struct PlayerMenuEntry: Equatable {
 /// with `menuFromPlayer` — and, while the lyrics are up, the way into and out of the pick mode.
 struct PlayerMenuButton: View {
     let model: NowPlayingModel
+    var discSize: CGFloat = 44
     @Environment(LyricsShareController.self) private var share: LyricsShareController?
 
     /// Android's `lyricsShareGlyphVisible`: the page has to be the lyrics, there has to be a card
@@ -220,7 +222,7 @@ struct PlayerMenuButton: View {
             case .cancelPick: share?.cancel()
             }
         } label: {
-            PlayerCircleGlyph(symbol: entry.symbol)
+            PlayerCircleGlyph(symbol: entry.symbol, glyphSize: 14, discSize: discSize)
         }
         .buttonStyle(.plain)
         // The identifier stays the same handle for the disc wherever it leads; the label is what
@@ -250,26 +252,34 @@ struct PlayerDeck: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.panes.lyricsOpen {
-                PlayerLyricsStatus(session: model.lyrics) { model.sheet = .lyricsProvider }
-            } else {
-                PlayerLyricStrip(session: model.lyrics) {
-                    withAnimation(NowPlayingMotion.collapse) { model.panes.openLyrics() }
-                }
-            }
-            PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion, badge: PlayerQuality.badge(player: player, app: app))
-            Spacer().frame(height: (compact ? 0 : 8) + spread / 2)
-            PlayerTransport(compact: compact)
-            Spacer().frame(height: (compact ? 0 : 12) + spread / 2)
-            if settings.hideVolumeBar {
-                // The slot keeps its footprint: a display preference shouldn't move the controls.
-                Color.clear.frame(height: 32)
-            } else {
-                PlayerVolumeRow { model.volumeDragging = $0 }
-            }
-            if showsActions {
-                Spacer().frame(height: 6)
+            if model.panes.queueOpen {
+                // The queue owns the list; its bottom row carries shuffle, repeat and AutoPlay.
                 PlayerActions(song: song, model: model)
+            } else {
+                if model.panes.lyricsOpen {
+                    PlayerLyricsStatus(session: model.lyrics) { model.sheet = .lyricsProvider }
+                        .environment(\.openLyricsSources) { model.sheet = .lyricsSources }
+                        .padding(.horizontal, 2)
+                } else {
+                    PlayerLyricStrip(session: model.lyrics) {
+                        withAnimation(NowPlayingMotion.collapse) { model.panes.openLyrics() }
+                    }
+                }
+                PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion, badge: PlayerQuality.badge(player: player, app: app))
+                    .padding(.horizontal, compact ? 0 : 2)
+                Spacer().frame(height: (compact ? 0 : 8) + spread / 2)
+                PlayerTransport(compact: compact)
+                Spacer().frame(height: (compact ? 0 : 12) + spread / 2)
+                if settings.hideVolumeBar {
+                    // The slot keeps its footprint: a display preference shouldn't move the controls.
+                    Color.clear.frame(height: 32)
+                } else {
+                    PlayerVolumeRow { model.volumeDragging = $0 }
+                }
+                if showsActions {
+                    Spacer().frame(height: 6)
+                    PlayerActions(song: song, model: model)
+                }
             }
         }
     }

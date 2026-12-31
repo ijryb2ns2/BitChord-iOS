@@ -62,7 +62,8 @@ struct PlayerPaneState: Hashable {
     var panelOpen: Bool { pane != .main }
 
     /// Whether the deck (lyric strip, scrubber, transport, volume, bottom row) is on screen. A pick
-    /// owns the screen, so the deck stands down for as long as one is on.
+    /// owns the screen, so the deck stands down for as long as one is on. The queue keeps its mode
+    /// row (shuffle, repeat and AutoPlay) but hides the scrubber and transport.
     func deckShown(picking: Bool) -> Bool {
         !picking && (!lyricsOpen || lyricsControlsOpen)
     }
