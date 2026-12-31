@@ -165,7 +165,7 @@ public enum TrackMatcher {
         // A live or concert recording is a different performance even when its runtime and artist
         // agree. The marker check above already rejects a labelled take; this also catches a row
         // whose title omits the word but whose credits/context describe the performance.
-        if isLivePerformance(target, candidate) { return nil }
+        if isLivePerformance(wanted, got) { return nil }
         // A music video may carry a long visual intro. That drift is credible only when the row
         // names the same artist; duration must never make an unrelated artist into the song.
         guard let duration = durationScore(
@@ -221,7 +221,7 @@ public enum TrackMatcher {
     }
 
     /// Whether `candidate` states a runtime within `seconds` of `target`'s. Both halves are
-    /// requirements: an unstated runtime is not a near miss, it is a candidate that can't be checked.
+    /// requirements: an unstated runtime is not a near miss, it's a candidate that can't be checked.
     public static func withinSeconds(_ candidate: Song, _ target: Target, _ seconds: Int) -> Bool {
         guard let wanted = target.durationSec, let got = secondsOf(candidate.durationText) else { return false }
         return abs(wanted - got) <= seconds
