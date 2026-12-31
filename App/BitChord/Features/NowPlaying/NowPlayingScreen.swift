@@ -110,6 +110,16 @@ struct NowPlayingScreen: View {
     @Environment(NowPlayingSafeAreaStateObject.self) private var safeAreaStateObject
 
     var body: some View {
-        Text("placeholder")
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                backdrop(main: model.panes.pane == .main, seam: 0, videoReady: false)
+                VStack {
+                    Spacer()
+                    Text("Now Playing")
+                        .foregroundStyle(.white)
+                }
+            }
+        }
     }
 }
