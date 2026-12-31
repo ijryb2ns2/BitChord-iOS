@@ -14,7 +14,7 @@ struct KaraokeControl: View {
             chrome.onKaraokeInteraction(false)
             if let session = app.player.karaoke {
                 session.stop()
-            } else if app.settings.pureAudio {
+            } else if app.settings.preferMusicOnly {
                 explain("karaoke_pure")
             } else if app.player.isInParty {
                 explain("karaoke_party")
@@ -73,95 +73,34 @@ struct KaraokeControl: View {
 struct KaraokeLevels: View {
     let session: KaraokePlayback
     @Environment(AppSettings.self) private var settings
-    @Environment(\.lyricsPanelChrome) private var chrome
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        ViewThatFits(in: .vertical) {
-            rows.fixedSize(horizontal: false, vertical: true)
-            ScrollView { rows }
+        VStack(spacing: 10) {
+            row("vocals", "person.wave.2", \.vocals)
+            row("drums", "circle.grid.3x3.fill", \.drums)
+            row("bass", "waveform", \.bass)
+            row("instruments", "guitar", \.instruments)
         }
-        .padding(.vertical, 8)
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .frame(maxWidth: 246)
-        .foregroundStyle(.white)
-        .background {
-            shape.fill(.black.opacity(0.28))
-        }
-        .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
-        .onDisappear { chrome.onKaraokeInteraction(false) }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private var rows: some View {
-        VStack(spacing: 0) {
-            if !session.ready {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(.white)
-                    Text(L10n.tr("karaoke_preparing")).font(.caption)
-                }
-                .padding(.vertical, 6)
-            }
-            row("vocals", "mic.fill", \.vocals, \.karaokeVocals)
-            row("drums", "metronome.fill", \.drums, \.karaokeDrums)
-            row("bass", "guitars.fill", \.bass, \.karaokeBass)
-            row("other", "pianokeys", \.instruments, \.karaokeInstruments)
-        }
-    }
-
-    private func row(_ name: String, _ symbol: String, _ part: WritableKeyPath<KaraokeMix, Float>,
-                     _ saved: ReferenceWritableKeyPath<AppSettings, Float>) -> some View {
-        KaraokeLevel(label: L10n.tr("karaoke_stem_" + name), symbol: symbol,
-                     level: Binding(get: { session.mix[keyPath: part] }, set: { value in
-                         session.mix[keyPath: part] = value
-                         settings[keyPath: saved] = value
-                     }), interaction: chrome.onKaraokeInteraction)
-    }
-}
-
-private struct KaraokeLevel: View {
-    let label: String
-    let symbol: String
-    @Binding var level: Float
-    let interaction: (Bool) -> Void
-    @State private var previous: Float = 1
-
-    var body: some View {
-        HStack(spacing: 4) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text(label).lineLimit(1).minimumScaleFactor(0.75)
-                    Spacer()
-                    Text(level, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                }
-                .font(.caption.weight(.medium))
-                .accessibilityHidden(true)
-                Slider(value: $level, in: 0...1, step: 0.01, onEditingChanged: interaction)
-                    .tint(.white)
-                    .controlSize(.small)
-                    .accessibilityLabel(label)
-            }
-            Button {
-                interaction(false)
-                if level > 0 {
-                    previous = level
-                    level = 0
-                } else {
-                    level = previous
-                }
-                Haptics.shared.play(.select)
-            } label: {
-                Image(systemName: level == 0 ? "speaker.slash.fill" : symbol)
-                    .font(.system(size: 15))
-                    .frame(width: 34, height: 34)
-                    .background(.white.opacity(level == 0 ? 0.06 : 0.18), in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityValue(Text(level, format: .percent.precision(.fractionLength(0))))
-            .accessibilityAddTraits(.isToggle)
+    private func row(_ name: String, _ symbol: String, _ keyPath: WritableKeyPath<KaraokeMix, Float>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            Text(L10n.tr("karaoke_\(name)"))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+            Slider(value: Binding(
+                get: { session.mix[keyPath: keyPath] },
+                set: { session.mix[keyPath: keyPath] = $0 }
+            ), in: 0...1)
+            .tint(.white)
+            .frame(width: 120)
         }
     }
 }
