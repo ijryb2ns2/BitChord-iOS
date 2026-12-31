@@ -66,12 +66,12 @@ enum FloatPair {
 
 /// A block of `Float`s handed from writers to one reader without the reader ever waiting.
 ///
-/// A triple buffer: the reader owns one slot, the writers own another,
+/// A classic triple buffer: the reader owns one slot, the writers own another,
 /// and the third sits between them. Publishing fills the writers' slot and
 /// swaps it into the middle; acquiring swaps the middle out to the reader when
-/// a new block arrives. Every slot is touched by one side at a time, so there is
-/// no torn read and no data race, and the reader's cost is one atomic load per block
-/// (plus one swap when a change is waiting).
+/// something new has arrived. Every slot is touched by one side at a time, so
+/// there is no torn read and no data race, and the reader's cost is one atomic
+/// load per block (plus one swap when a change is waiting).
 final class FloatTripleBuffer: @unchecked Sendable {
     let count: Int
 
@@ -87,3 +87,44 @@ final class FloatTripleBuffer: @unchecked Sendable {
     private let writerSlot = OSAllocatedUnfairLock(initialState: 2)
 
     private static let fresh: Int64 = 4
+
+    init(initial values: [Float]) {
+        let count = values.count
+        let slots = UnsafeMutablePointer<Float>.allocate(capacity: count * 3)
+        for slot in 0..<3 {
+            (slots + slot * count).initialize(from: values, count: count)
+        }
+        self.count = count
+        self.slots = slots
+        middle = AtomicWord(1)
+        readerSlot = .allocate(capacity: 1)
+        readerSlot.initialize(to: 0)
+    }
+
+    deinit {
+        slots.deallocate()
+        readerSlot.deallocate()
+    }
+
+    /// Control side: [fill] writes the new values into the slot it is handed.
+    func publish(_ fill: (UnsafeMutablePointer<Float>) -> Void) {
+        writerSlot.withLock { back in
+            fill(slots + back * count)
+            let previous = middle.exchange(Int64(back) | Self.fresh)
+            back = Int(previous & 3)
+        }
+    }
+
+    /// Audio side: the newest values, and whether they changed since the last call.
+    ///
+    /// The pointer stays valid, and unchanged, until the reader acquires again.
+    @inline(__always)
+    func acquire() -> (values: UnsafePointer<Float>, isNew: Bool) {
+        guard middle.load() & Self.fresh != 0 else {
+            return (UnsafePointer(slots + readerSlot.pointee * count), false)
+        }
+        let previous = middle.exchange(Int64(readerSlot.pointee))
+        readerSlot.pointee = Int(previous & 3)
+        return (UnsafePointer(slots + readerSlot.pointee * count), true)
+    }
+}
