@@ -1,0 +1,59 @@
+# CircleCI build of the unsigned IPA, mirroring .github/workflows/ipa.yml so the same script does the
+# work on either platform.
+#
+# The Xcode 27 images only run on the Apple silicon classes, and the Free plan's 30,000 monthly
+# macOS credits are what unlocks m4pro.medium; m4pro.large would need a paid plan.
+version: 2.1
+
+jobs:
+  ipa:
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    working_directory: ~/project
+    steps:
+      - checkout
+
+      - run:
+          name: Pick the newest Xcode on the image
+          command: |
+            ls -d /Applications/Xcode*.app || true
+            APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+            sudo xcode-select -s "$APP"
+            xcodebuild -version
+            xcodebuild -showsdks
+            sw_vers
+
+      - restore_cache:
+          keys:
+            - v1-kit-{{ checksum "BitChordKit/Package.resolved" }}
+            - v1-kit-
+
+      - run:
+          name: Build the IPA
+          command: |
+            set -o pipefail
+            JOBS="$(sysctl -n hw.ncpu)" scripts/make-ipa.sh
+          no_output_timeout: 60m
+
+      - run:
+          name: Checksum the IPA
+          command: |
+            FILE=$(ls -1 build/*.ipa | head -1)
+            shasum -a 256 "$FILE" | tee "$FILE.sha256"
+
+      - save_cache:
+          key: v1-kit-{{ checksum "BitChordKit/Package.resolved" }}-{{ .Revision }}
+          paths:
+            - .derived-release
+            - ~/Library/Caches/org.swift.swiftpm
+
+      # The IPA and its checksum land under Artifacts on the job page; that is the download link.
+      - store_artifacts:
+          path: build
+          destination: ipa
+
+workflows:
+  ipa:
+    jobs:
+      - ipa
