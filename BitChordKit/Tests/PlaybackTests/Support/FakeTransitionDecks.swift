@@ -7,6 +7,7 @@ import Foundation
 final class FakeDeck: TransitionDeck {
     let name: String
     var volume: Float = 1
+    var item: PlayableItem?
     var position: TimeInterval = 0
     var knownDuration: TimeInterval?
     var playWhenReady = false
@@ -73,6 +74,7 @@ final class FakeCrossfadeHost: CrossfadeHost {
         armed.append((item, cue, rate))
         standby.loadedItemID = item.id
         standby.loadedCue = cue
+        standby.item = item
         standby.position = cue
         standby.volume = 0
         standby.rate = rate
