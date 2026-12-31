@@ -5,6 +5,8 @@ import Foundation
 @MainActor
 protocol TransitionDeck: AnyObject {
     var volume: Float { get set }
+    /// The item currently loaded on this deck.
+    var item: PlayableItem? { get }
     /// Position in the deck's current item, seconds.
     var position: TimeInterval { get }
     /// The current item's length, when known.
@@ -172,6 +174,8 @@ final class CrossfadeController {
     /// being turned off (an Automix transition normally runs with the crossfade length at zero).
     private var smart = false
     private var armedItemID: String?
+    /// The item prepared for the current transition, retained until the handoff completes.
+    private var armedIncomingItem: PlayableItem?
     /// The row whose arm failed. It isn't armed again: the engine would reopen the same failed asset,
     /// which fails at once, every tick. Cleared when another row arms.
     private var failedArmID: String?
@@ -435,6 +439,7 @@ final class CrossfadeController {
         self.spec = spec
         self.smart = smart
         armedItemID = item.id
+        armedIncomingItem = item
         armDeadline = host.now + Self.armTimeout
         handedOff = false
         outgoing = out
@@ -484,7 +489,9 @@ final class CrossfadeController {
         // transition it completes — snapping the incoming track to full volume for a tick.
         phase = .fading
         host.handOffToStandby()
-        host.videoTransitionHandler?.videoTransitionDidStart(incoming: item, cue: spec.incomingCueTime)
+        let incomingItem = into.item ?? armedIncomingItem
+        guard let incomingItem else { return }
+        host.videoTransitionHandler?.videoTransitionDidStart(incoming: incomingItem, cue: spec.incomingCueTime)
         host.mixInProgressChanged(smart && spec.isRealMix)
         // The queue has moved on, so a window drawn on the old track's scrubber is stale.
         host.transitionWindowChanged(nil)
@@ -504,7 +511,9 @@ final class CrossfadeController {
         into.volume = spec.incomingGain.gain(at: progress)
         out.volume = spec.outgoingGain.gain(at: progress)
         rideFilters(progress)
-        host.videoTransitionHandler?.videoTransitionDidProgress(progress, incoming: into.item)
+        if let incomingItem = into.item {
+            host.videoTransitionHandler?.videoTransitionDidProgress(progress, incoming: incomingItem)
+        }
 
         let switchedOff = smart ? !host.automixActive : host.crossfadeSeconds <= 0
         if progress >= 1 || out.hasEnded || out.isIdle || switchedOff {
@@ -609,7 +618,7 @@ final class CrossfadeController {
         incoming?.setTransitionFilter(.open)
         outgoing?.setTransitionFilter(.open)
         let didHandOff = handedOff
-        let completedIncoming = incoming?.current?.item
+        let completedIncoming = incoming?.item ?? armedIncomingItem
         if didHandOff {
             if let incoming {
                 incoming.volume = 1
@@ -625,6 +634,7 @@ final class CrossfadeController {
         incoming = nil
         handedOff = false
         armedItemID = nil
+        armedIncomingItem = nil
         phase = .idle
         host.transitionStateChanged(isTransitioning: false)
         if didHandOff {
