@@ -1,6 +1,8 @@
 import AVFoundation
 import BitChordCore
+import Playback
 import StreamResolution
+import UIKit
 
 /// Owns the optional picture layer for a music-video row.
 ///
@@ -149,7 +151,7 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
     }
 
     func finishTransition(song: Song, position: TimeInterval, isPlaying: Bool) {
-        guard let videoId = song.videoId, incomingVideoId == videoId else {
+        guard let videoId = song.videoId, !videoId.isEmpty, incomingVideoId == videoId else {
             cancelTransition()
             return
         }
@@ -203,8 +205,10 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
         let videoId = song.videoId
         resolveTask = Task { [weak self] in
             do {
-                let stream = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080)
-                guard !Task.isCancelled, let self, self.currentVideoId == videoId else { return }
+                guard let stream = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080),
+                      !Task.isCancelled,
+                      let self,
+                      self.currentVideoId == videoId else { return }
                 self.attach(stream: stream, position: position, isPlaying: isPlaying)
             } catch {
                 guard !Task.isCancelled, let self, self.currentVideoId == videoId else { return }
@@ -246,18 +250,18 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
 
     private func attach(stream: ResolvedVideoStream, position: TimeInterval, isPlaying: Bool) {
         let headers = stream.mediaHeaders
-        let asset = AVURLAsset(url: stream.url, options: [AVURLAssetHTTPHeaderFieldsKey: headers])
+        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
-        player.actionAtItemEnd = .pause
+        player.actionAtItemEnd = AVPlayer.ActionAtItemEnd.pause
         self.player = player
         let layer = AVPlayerLayer(player: player)
-        layer.videoGravity = .resizeAspectFill
+        layer.videoGravity = AVLayerVideoGravity.resizeAspectFill
         layer.backgroundColor = UIColor.black.cgColor
         self.layer = layer
 
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        statusObserver = item.observe(\AVPlayerItem.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if item.status == .failed {
@@ -297,17 +301,17 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
 
     private func attachIncoming(stream: ResolvedVideoStream, position: TimeInterval, isPlaying: Bool) {
         guard let videoId = incomingVideoId else { return }
-        let asset = AVURLAsset(url: stream.url, options: [AVURLAssetHTTPHeaderFieldsKey: stream.mediaHeaders])
+        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.mediaHeaders])
         let item = AVPlayerItem(asset: asset)
         let incomingPlayer = AVPlayer(playerItem: item)
         incomingPlayer.automaticallyWaitsToMinimizeStalling = true
-        incomingPlayer.actionAtItemEnd = .pause
+        incomingPlayer.actionAtItemEnd = AVPlayer.ActionAtItemEnd.pause
         let incomingLayer = AVPlayerLayer(player: incomingPlayer)
-        incomingLayer.videoGravity = .resizeAspectFill
+        incomingLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
         incomingLayer.backgroundColor = UIColor.black.cgColor
         self.incomingLayer = incomingLayer
 
-        incomingStatusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        incomingStatusObserver = item.observe(\AVPlayerItem.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if item.status == .failed {
