@@ -22,7 +22,10 @@ final class KaraokeSafety {
         }
     }
 
-    static var hot: Bool { TrackAnalyzer.deviceIsHot }
+    static var hot: Bool {
+        let thermalState = ProcessInfo.processInfo.thermalState
+        return thermalState == .serious || thermalState == .critical
+    }
 
     var startFailure: String? {
         if tooSlow { return "karaoke_setting_unsupported" }
