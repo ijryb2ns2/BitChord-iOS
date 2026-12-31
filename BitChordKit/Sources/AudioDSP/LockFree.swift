@@ -15,10 +15,10 @@ import os
 // atomics, and never block.
 
 /// A 64-bit word shared between a control thread and the audio thread.
-final class AtomicWord: @unchecked Sendable {
+public final class AtomicWord: @unchecked Sendable {
     private let cell: UnsafeMutablePointer<Int64>
 
-    init(_ value: Int64 = 0) {
+    public init(_ value: Int64 = 0) {
         cell = .allocate(capacity: 1)
         cell.initialize(to: value)
     }
@@ -29,19 +29,19 @@ final class AtomicWord: @unchecked Sendable {
 
     /// Full-barrier load. Adding zero is the cheapest barrier read OSAtomic offers.
     @inline(__always)
-    func load() -> Int64 {
+    public func load() -> Int64 {
         OSAtomicAdd64Barrier(0, cell)
     }
 
     @inline(__always)
-    func store(_ value: Int64) {
+    public func store(_ value: Int64) {
         exchange(value)
     }
 
     /// Stores [value] and returns what it replaced.
     @inline(__always)
     @discardableResult
-    func exchange(_ value: Int64) -> Int64 {
+    public func exchange(_ value: Int64) -> Int64 {
         while true {
             let current = load()
             if OSAtomicCompareAndSwap64Barrier(current, value, cell) { return current }
@@ -66,12 +66,12 @@ enum FloatPair {
 
 /// A block of `Float`s handed from writers to one reader without the reader ever waiting.
 ///
-/// A classic triple buffer: the reader owns one slot, the writers own another,
+/// A triple buffer: the reader owns one slot, the writers own another,
 /// and the third sits between them. Publishing fills the writers' slot and
 /// swaps it into the middle; acquiring swaps the middle out to the reader when
-/// something new has arrived. Every slot is touched by one side at a time, so
-/// there is no torn read and no data race, and the reader's cost is one atomic
-/// load per block (plus one swap when a change is waiting).
+/// a new block arrives. Every slot is touched by one side at a time, so there is
+/// no torn read and no data race, and the reader's cost is one atomic load per block
+/// (plus one swap when a change is waiting).
 final class FloatTripleBuffer: @unchecked Sendable {
     let count: Int
 
@@ -87,44 +87,3 @@ final class FloatTripleBuffer: @unchecked Sendable {
     private let writerSlot = OSAllocatedUnfairLock(initialState: 2)
 
     private static let fresh: Int64 = 4
-
-    init(initial values: [Float]) {
-        let count = values.count
-        let slots = UnsafeMutablePointer<Float>.allocate(capacity: count * 3)
-        for slot in 0..<3 {
-            (slots + slot * count).initialize(from: values, count: count)
-        }
-        self.count = count
-        self.slots = slots
-        middle = AtomicWord(1)
-        readerSlot = .allocate(capacity: 1)
-        readerSlot.initialize(to: 0)
-    }
-
-    deinit {
-        slots.deallocate()
-        readerSlot.deallocate()
-    }
-
-    /// Control side: [fill] writes the new values into the slot it is handed.
-    func publish(_ fill: (UnsafeMutablePointer<Float>) -> Void) {
-        writerSlot.withLock { back in
-            fill(slots + back * count)
-            let previous = middle.exchange(Int64(back) | Self.fresh)
-            back = Int(previous & 3)
-        }
-    }
-
-    /// Audio side: the newest values, and whether they changed since the last call.
-    ///
-    /// The pointer stays valid, and unchanged, until the reader acquires again.
-    @inline(__always)
-    func acquire() -> (values: UnsafePointer<Float>, isNew: Bool) {
-        guard middle.load() & Self.fresh != 0 else {
-            return (UnsafePointer(slots + readerSlot.pointee * count), false)
-        }
-        let previous = middle.exchange(Int64(readerSlot.pointee))
-        readerSlot.pointee = Int(previous & 3)
-        return (UnsafePointer(slots + readerSlot.pointee * count), true)
-    }
-}

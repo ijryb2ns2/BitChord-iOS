@@ -52,9 +52,9 @@ public actor KaraokeModel {
         for handler in progressObservers.values { handler(value) }
     }
 
-    nonisolated private func reportProgress(_ value: Double) {
-        Task { @KaraokeModel in
-            self.reportProgress(value)
+    nonisolated private func scheduleProgress(_ value: Double) {
+        Task { [weak self] in
+            await self?.reportProgress(value)
         }
     }
 
@@ -65,10 +65,10 @@ public actor KaraokeModel {
         let work = loading ?? Task(priority: .utility) { [source, directory, weak self] in
             do {
                 let url = try await Self.install(source: source, directory: directory) { [weak self] value in
-                    self?.reportProgress(value)
+                    self?.scheduleProgress(value)
                 }
                 try Task.checkCancellation()
-                reportProgress(1)
+                await reportProgress(1)
                 let model = AutomixModelSession(modelURL: url, threads: { 2 })
                 guard model.isAvailable else { throw Failure.unavailable }
                 return model
