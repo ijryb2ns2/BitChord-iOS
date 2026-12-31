@@ -404,10 +404,10 @@ public final class YTMusicRepository: Sendable {
 
         func fallbackPages() async throws -> [VersionSearchPage] {
             guard !remaining.isEmpty else { return [] }
-            // This toolchain's `withTaskGroup` closure is non-throwing. Each child therefore
-            // captures cancellation as a result and the parent rethrows it after cancelling
-            // the remaining tasks.
-            return await withTaskGroup(of: VersionSearchPage.self) { group in
+            // `withTaskGroup`'s closure is non-throwing in this toolchain. Each child captures
+            // cancellation as a result, and the group returns a marker that is rethrown after
+            // the group has finished.
+            let result = await withTaskGroup(of: VersionSearchPage.self) { group -> [VersionSearchPage] in
                 for query in remaining {
                     group.addTask {
                         do {
@@ -422,23 +422,28 @@ public final class YTMusicRepository: Sendable {
                 }
 
                 var pages: [VersionSearchPage] = []
-                var cancellation: VersionSearchPage?
+                var cancelled = false
                 for await page in group {
                     if case .cancelled = page {
-                        cancellation = page
+                        cancelled = true
                         group.cancelAll()
                         break
                     }
                     pages.append(page)
                 }
-                guard cancellation == nil else { throw CancellationError() }
-                pages.sort { lhs, rhs in
-                    guard let lhsIndex = queries.firstIndex(of: lhs.query),
-                          let rhsIndex = queries.firstIndex(of: rhs.query) else { return false }
-                    return lhsIndex < rhsIndex
-                }
-                return pages
+                return cancelled ? [.cancelled(query: "")] : pages
             }
+
+            guard !result.contains(where: { if case .cancelled = $0 { return true } else { return false } }) else {
+                throw CancellationError()
+            }
+            var pages = result
+            pages.sort { lhs, rhs in
+                guard let lhsIndex = queries.firstIndex(of: lhs.query),
+                      let rhsIndex = queries.firstIndex(of: rhs.query) else { return false }
+                return lhsIndex < rhsIndex
+            }
+            return pages
         }
 
         do {
