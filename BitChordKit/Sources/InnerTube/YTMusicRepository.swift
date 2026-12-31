@@ -397,7 +397,7 @@ public final class YTMusicRepository: Sendable {
     private func searchVersionPages(
         queries: [String],
         filter: SearchFilter,
-        candidate: @Sendable ([SearchResult]) -> [Song]
+        candidate: @escaping @Sendable ([SearchResult]) -> [Song]
     ) async throws -> [VersionSearchPage] {
         guard let first = queries.first else { return [] }
         let remaining = Array(queries.dropFirst())
