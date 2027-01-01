@@ -22,15 +22,6 @@ jobs:
             git ls-remote --heads origin 2>&1 | head -40 || true
 
       - run:
-          name: Pick the newest Xcode on the image
-          command: |
-            ls -d /Applications/Xcode*.app || true
-            APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
-            sudo xcode-select -s "$APP"
-            xcodebuild -version
-
-      - run:
           name: Stop after the inspection
           command: |
             echo "diagnostic run"
-            circleci-agent step halt || true
