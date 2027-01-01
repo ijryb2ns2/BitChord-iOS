@@ -1,4 +1,2 @@
-public var videoTransitionHandler: VideoTransitionHandling? {
-    get { crossfade.videoTransitionHandler }
-    set { crossfade.videoTransitionHandler = newValue }
-}
+import AVFoundation
+import BitChordCore
