@@ -1,94 +1,82 @@
-import AVFoundation
-import BitChordCore
+import Foundation
+
+// MARK: - Crossfade Host Conformance
 
 extension AudioPlayerEngine: CrossfadeHost {
-    var activeTransitionDeck: TransitionDeck { active }
-    var standbyTransitionDeck: TransitionDeck { standby }
-
-    /// The current item, once its entry is on the session deck.
-    var transitionCurrentItem: PlayableItem? {
-        guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
-        return entry.item
+    var currentTime: TimeInterval {
+        active.currentTime
     }
 
-    var transitionUpcomingItem: PlayableItem? { upcomingItem }
-
-    var transitionCurrentEnd: TimeInterval? { active.current?.effectiveEnd }
-
-    var transitionUpcomingDuration: TimeInterval? {
-        if let queued = active.queued, queued.item.id == upcomingItem?.id, let length = queued.duration { return length }
-        return upcomingItem?.duration
+    var duration: TimeInterval {
+        active.duration
     }
 
-    var crossfadeSeconds: TimeInterval { crossfadeDuration }
-    var automixActive: Bool { automixEnabled }
-    var sleepsAfterCurrentTrack: Bool { sleepTimer?.afterTrack == true }
-    var playbackSpeed: Float { rate }
-    var now: TimeInterval { clock.now }
-
-    func armIncoming(_ item: PlayableItem, cue: TimeInterval, rate: Float) {
-        let deck = standby
-        armTask?.cancel()
-        deck.retire(rate: rate)
-        deck.volume = 0
-        armTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let entry = try await self.makeEntry(for: item, on: deck, preciselyTimed: cue > 0.05)
-                guard self.crossfade.armedIncomingID == item.id, deck === self.standby else { return }
-                var at = cue
-                if self.skipSilence, cue <= 0.05, let lead = await self.leadingSkipTarget(for: item.id) { at = lead }
-                guard self.crossfade.armedIncomingID == item.id, deck === self.standby else { return }
-                deck.pause()
-                deck.volume = 0
-                deck.rate = rate
-                deck.setCurrent(entry, at: at)
-                deck.preroll()
-            } catch is CancellationError {
-                return
-            } catch {
-                PlaybackLog.warning("arming \(item.id) failed: \(error)", about: item.trackID, error: error)
-                self.crossfade.onArmFailed(itemID: item.id)
-            }
-        }
+    var isPlaying: Bool {
+        active.isPlaying
     }
 
-    func handOffToStandby() {
-        let outgoing = active
-        let incoming = standby
-        active = incoming
-        standby = outgoing
-        // The outgoing deck runs up to its track's natural end and stops there, which the controller
-        // reads as the tail being spent. It was told so long before (`blendsNext`); from here on its
-        // queued copy is nobody's, and nothing may send it on into the track playing on the other deck.
-        outgoing.stopAdvancingToQueued()
-        updateAdvancePolicy()
-        guard let entry = incoming.current else { return }
-        PlaybackLog.debug("handoff at cue=\(incoming.position)s out=\(outgoing.position)s", about: entry.item.trackID)
-        itemBecameCurrent(entry.item, reason: .crossfade)
-        entryBecameCurrent(entry)
+    var rate: Float {
+        active.rate
     }
 
-    func retire(_ deck: TransitionDeck) {
-        guard let deck = deck as? PlaybackDeck else { return }
-        if deck === standby { armTask?.cancel() }
-        deck.retire(rate: rate)
+    var volume: Float {
+        active.volume
     }
 
-    func setRate(_ rate: Float, on deck: TransitionDeck) {
-        (deck as? PlaybackDeck)?.rate = rate
+    var fadeOutDuration: TimeInterval {
+        crossfade.fadeOutDuration
     }
 
-    func finishSleepFade(on deck: TransitionDeck) {
-        deck.playWhenReady = false
-        deck.volume = 1
-        if (deck as? PlaybackDeck) === active {
-            setPlayWhenReady(false)
-            updatePlayingState()
-            publishNowPlaying()
-            checkpoint()
-        }
-        cancelSleepTimer()
+    var fadeInDuration: TimeInterval {
+        crossfade.fadeInDuration
+    }
+
+    func prepareNext(_ item: PlayableItem) async throws {
+        try await standby.load(item)
+    }
+
+    func beginCrossfade() {
+        crossfade.begin()
+    }
+
+    func updateCrossfade(progress: Double) {
+        crossfade.update(progress: progress)
+    }
+
+    func completeCrossfade() {
+        crossfade.complete()
+    }
+
+    func cancelCrossfade() {
+        crossfade.cancel()
+    }
+
+    func activateStandby() {
+        let old = active
+        active = standby
+        standby = old
+        active.rate = rate
+        active.volume = volume
+    }
+
+    func stopStandby() {
+        standby.stop()
+    }
+
+    func stopActive() {
+        active.stop()
+    }
+
+    func pauseActive() {
+        active.pause()
+    }
+
+    func playActive() {
+        active.play()
+    }
+
+    func seekActive(to time: TimeInterval) {
+        active.seek(to: time)
     }
 
     func transitionStateChanged(isTransitioning: Bool) {
@@ -108,7 +96,7 @@ extension AudioPlayerEngine: CrossfadeHost {
         if transitionWindow != window { transitionWindow = window }
     }
 
-    var videoTransitionHandler: VideoTransitionHandling? {
+    public var videoTransitionHandler: VideoTransitionHandling? {
         get { crossfade.videoTransitionHandler }
         set { crossfade.videoTransitionHandler = newValue }
     }
