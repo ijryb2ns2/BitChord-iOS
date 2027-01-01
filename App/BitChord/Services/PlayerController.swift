@@ -117,4 +117,30 @@ final class PlayerController {
     /// How far the last song ↔ music video switch got lining the two cuts up (fetching,
     /// measuring, aligned with its offset, failed), for stats for nerds. Scoped to its pair: a
     /// view should ignore a status whose ids don't name the playing track.
-    var versionAlignment:
+    var versionAlignment: VersionAlignmentStatus?
+    /// In a Listen Together party: transitions stay off (every device must change track at the same
+    /// moment) and Automix measures nothing.
+    var isInParty = false {
+        didSet {
+            if isInParty { karaoke?.stop() }
+            updateTransitionSuspension()
+        }
+    }
+    /// The active stem-separation session, if one is running.
+    var karaoke: KaraokePlayback?
+    /// Device/thermal/memory checks for the SCNet model.
+    let karaokeSafety = KaraokeSafety()
+    /// In-flight model release after a Karaoke session stops.
+    var karaokeRelease: Task<Void, Never>?
+
+    /// Set while the queue follows a move the engine already made, so the queue's report of it
+    /// isn't loaded into the engine a second time.
+    @ObservationIgnored private var followingEngine = false
+    @ObservationIgnored private var lastStartedSong: Song?
+    /// The row whose other cut a version swap is loading (Android's `swappingMediaId`): when that
+    /// row starts, the listen it carries on must not be booked as a new play. Consumed by the next
+    /// start, whatever it is, so a swap whose load failed can never swallow the track after it.
+    @ObservationIgnored private var swappedRow: (queueEntryId: String?, videoId: String)?
+    /// The last checkpointed position of each item, in ms. The engine resets its own `position`
+    /// before announcing a track it had to open itself (nothing preloaded, or a skip), so the
+    /// track that just ended is r
