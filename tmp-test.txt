@@ -1,4 +1,4 @@
-var videoTransitionHandler: VideoTransitionHandling? {
+public var videoTransitionHandler: VideoTransitionHandling? {
     get { crossfade.videoTransitionHandler }
     set { crossfade.videoTransitionHandler = newValue }
 }
