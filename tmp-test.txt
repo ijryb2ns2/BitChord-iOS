@@ -74,4 +74,20 @@ extension AudioPlayerEngine: CrossfadeHost {
         if deck === standby { armTask?.cancel() }
         deck.retire(rate: rate)
     }
+
+    func setRate(_ rate: Float, on deck: TransitionDeck) {
+        (deck as? PlaybackDeck)?.rate = rate
+    }
+
+    func finishSleepFade(on deck: TransitionDeck) {
+        deck.playWhenReady = false
+        deck.volume = 1
+        if (deck as? PlaybackDeck) === active {
+            setPlayWhenReady(false)
+            updatePlayingState()
+            publishNowPlaying()
+            checkpoint()
+        }
+        cancelSleepTimer()
+    }
 }
