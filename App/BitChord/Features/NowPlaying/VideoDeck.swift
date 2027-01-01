@@ -71,9 +71,9 @@ final class VideoDeck {
 
     /// Follow the track the controller is on: open its picture when it has one, and close the
     /// last one when it does not. Cheap to call repeatedly — a track already loaded is left alone.
-    func track(_ song: Song?, following controller: PlayerController) async {
+    func track(_ song: Song?, following controller: PlayerController, keepItemWhenHidden: Bool = false) async {
         guard let song, song.isVideo else {
-            teardown()
+            teardown(keepItem: keepItemWhenHidden)
             return
         }
         if song.videoId == loadedVideoId {
@@ -197,11 +197,17 @@ final class VideoDeck {
         return "≤\(maxHeight)p"
     }
 
-    func teardown() {
+    func teardown(keepItem: Bool = false) {
         syncTask?.cancel()
         syncTask = nil
         isFollowing = false
         player.pause()
+        if keepItem {
+            // The bar's tile is hidden behind the open player: keep the already fetched item so
+            // the moment the sheet closes it reappears on the same frame, instead of resolving a
+            // fresh rung and going black while it looks again.
+            return
+        }
         player.replaceCurrentItem(with: nil)
         isShowing = false
         loadedVideoId = nil
