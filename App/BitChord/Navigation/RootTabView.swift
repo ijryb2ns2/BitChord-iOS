@@ -40,31 +40,194 @@ struct RootTabView: View {
             router.nowPlaying.travel = $0
         }
         .onChange(of: player.currentSong == nil) { _, nothingLoaded in
-            // The queue was cleared under an open player, so the sheet must close too.
-            if nothingLoaded { router.dismissNowPlaying() }
+            // The queue was cleared under an open player.
+            if nothingLoaded { router.nowPlaying.close() }
         }
-        .onAppear {
+        .environment(\.downloadsReady, downloadsReady)
+        // The account menu's answer for the identity requests act as (MainViewModel's
+        // `loadAccount` after every identity change): the top bar's photo and the account card.
+        .task(id: model.accounts.listenerKey) {
+            guard model.accounts.isSignedIn, model.accounts.account == nil else { return }
+            await model.accounts.refreshAccount()
+        }
+        .task {
+            // AppModel opens the download manager a moment after launch, off the first frame; the
+            // top bar's batch indicator reads it only after that.
+            try? await Task.sleep(for: .seconds(2.5))
             downloadsReady = true
         }
+        #if DEBUG
+        .task { openAccountDebugTarget() }
+        .dockProbe()
+        #endif
     }
 
+    /// A sheet or cover hung from the TabView, given the environment this view reads. On a Mac
+    /// (Catalyst) such a presentation does not inherit it, and its first view reading `AppModel`
+    /// stops the app. Passed on from what is here rather than rebuilt from `AppModel`, so a host
+    /// that wires its own player or settings keeps them.
     private func presented<Content: View>(_ content: Content, themed: Bool = true) -> some View {
         content
+            .environment(model)
             .environment(router)
             .environment(player)
-            .environment(model)
             .environment(settings)
             .environment(likeState)
             .environment(searchHistory)
-            .environment(downloadsReady)
-            .modifier(AppThemeModifier(enabled: themed))
+            .environment(\.locale, locale)
+            .environment(\.layoutDirection, layoutDirection)
+            // Light and Dark force the theme on presented screens too (Theme.kt).
+            .preferredColorScheme(themed ? settings.themeMode.colorScheme : nil)
     }
 
+    #if DEBUG
+    /// `-accountOpen …` (AccountDebugLaunch): the account pages open on the Home tab, stacked the
+    /// way they are reached (Settings → Account & integrations → Discord).
+    private func openAccountDebugTarget() {
+        switch AccountDebugLaunch.target {
+        case .account, .listenBrainzToken, .lastfmLogin:
+            router.open(.settings)
+            router.open(.account)
+        case .discord, .discordToken, .discordStatus, .discordLogin:
+            router.open(.settings)
+            router.open(.account)
+            router.open(.discord)
+        case .profiles: router.present(.profileSwitcher)
+        case .signIn: router.present(.googleSignIn)
+        case .library: router.selectedTab = .library
+        case nil: break
+        }
+    }
+    #endif
+
+    /// Goes through the router so re-selecting a tab pops it to its root and the Search tab
+    /// focuses its field.
     private var tabSelection: Binding<AppTab> {
         Binding(
             get: { router.selectedTab },
-            set: { router.selectTab($0) }
+            set: { tab in
+                if tab != router.selectedTab { Haptics.shared.play(.select) }
+                router.select(tab)
+            }
         )
+    }
+}
+
+/// One tab: its root screen in a NavigationStack over the router's path for it, with the mini
+/// player and the queue notice inset above the tab bar so every page scrolls clear of them.
+struct TabStack: View {
+    let tab: AppTab
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        NavigationStack(path: pathBinding) {
+            root
+                .appTopBar(TopBarPlacement(tab: tab, route: nil, path: router.path(for: tab)))
+                .navigationDestination(for: AppRoute.self) { route in
+                    RouteDestination(route: route)
+                        .appTopBar(TopBarPlacement(tab: tab, route: route, path: router.path(for: tab)))
+                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            BottomAccessory(tab: tab)
+        }
+    }
+
+    private var pathBinding: Binding<[AppRoute]> {
+        Binding(get: { router.path(for: tab) }, set: { router.setPath($0, for: tab) })
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        switch tab {
+        case .home: HomeScreen()
+        case .explore: ExploreScreen()
+        case .library: LibraryScreen()
+        case .search: SearchScreen()
+        }
+    }
+}
+
+/// The queue notice and the mini player, stacked above the tab bar. Faded out while a sheet is
+/// up: the root's sheets are see-through and narrower than the mini player on iPad, so it would
+/// show through and beside them. Its space stays, so the page behind does not move.
+private struct BottomAccessory: View {
+    let tab: AppTab
+    @Environment(PlayerController.self) private var player
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        let covered = router.sheet != nil
+        stack
+            .opacity(covered ? 0 : 1)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .animation(.easeInOut(duration: 0.2), value: covered)
+    }
+
+    private var stack: some View {
+        VStack(spacing: 8) {
+            if let notice = player.notice {
+                QueueNoticeView(notice: notice)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: notice.id) {
+                        try? await Task.sleep(for: .seconds(2.5))
+                        // Every tab has this view: one off screen is cancelled, and must not clear the
+                        // notice the visible one has just put up.
+                        guard !Task.isCancelled, player.notice?.id == notice.id else { return }
+                        withAnimation(.easeOut(duration: 0.25)) { player.notice = nil }
+                    }
+            }
+            if player.currentSong != nil {
+                MiniPlayer(tab: tab)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.bottom, player.currentSong == nil && player.notice == nil ? 0 : 8)
+        .animation(.spring(duration: 0.3), value: player.notice?.id)
+        .animation(.spring(duration: 0.3), value: player.currentSong == nil)
+    }
+}
+
+/// The screen for a pushed route.
+struct RouteDestination: View {
+    let route: AppRoute
+
+    var body: some View {
+        switch route {
+        case .album(let browseId, let seed), .playlist(let browseId, let seed):
+            AlbumPlaylistScreen(browseId: browseId, seed: seed)
+        case .artist(let browseId, let seed):
+            ArtistScreen(browseId: browseId, seed: seed)
+        case .moodGenre(let moodGenre):
+            MoodGenreScreen(moodGenre: moodGenre)
+        case .history:
+            HistoryScreen()
+        case .offlineBackup:
+            OfflineBackupScreen()
+        case .folder(let folder):
+            DownloadsScreen(folder: folder)
+        case .networkLibrary(let kind):
+            NetworkLibraryScreen(kind: kind)
+        case .settings:
+            SettingsScreen()
+        case .equalizer:
+            EqualizerScreen()
+        case .sources:
+            SourcesScreen()
+        case .account:
+            AccountScreen()
+        case .discord:
+            DiscordScreen()
+        case .spotify:
+            SpotifyLibraryScreen()
+        case .listenTogether:
+            ListenTogetherScreen()
+        case .replay:
+            ReplayScreen()
+        case .libraryShowAll(let browseId, let title):
+            LibraryShowAllScreen(browseId: browseId, title: title)
+        }
     }
 }
 
@@ -86,120 +249,34 @@ struct SheetDestination: View {
         case .playlistPicker(let songs):
             PlaylistPickerSheet(songs: songs)
                 .presentationDetents([.medium, .large])
-        case .queue:
-            QueueSheet()
+        case .songInfo(let song):
+            SongInfoSheet(song: song)
                 .presentationDetents([.medium, .large])
-        case .search:
-            SearchSheet()
+        case .downloadManager:
+            DownloadManagerSheet()
+                .presentationDetents([.medium, .large])
+        case .lyricsSources:
+            LyricsSourcesSheet()
+        case .lyricsProvider:
+            LyricsProviderSheet()
+                .presentationDetents([.medium, .large])
+        case .lyricsOffset:
+            LyricsOffsetSheet()
+                .presentationDetents([.medium])
+        case .translationLanguage:
+            TranslationLanguageSheet()
+        case .profileSwitcher:
+            ProfileSwitcher()
+                .presentationDetents([.medium, .large])
+        case .googleSignIn:
+            // Android covers the whole app; a full-height sheet is the iOS form of an in-app
+            // sign-in page, and swiping it down is the back gesture that closed Android's.
+            GoogleSignInScreen()
                 .presentationDetents([.large])
-        case .settings:
-            SettingsSheet()
-                .presentationDetents([.large])
-        case .downloads:
-            DownloadsSheet()
-                .presentationDetents([.large])
-        case .connect:
-            ConnectSheet()
-                .presentationDetents([.large])
-        case .backup:
-            BackupSheet()
-                .presentationDetents([.large])
-        case .karaoke:
-            KaraokeSheet()
-                .presentationDetents([.large])
-        case .automix:
-            AutomixSheet()
-                .presentationDetents([.large])
-        case .radio:
-            RadioSheet()
-                .presentationDetents([.large])
-        case .artist(let artist):
-            ArtistSheet(artist: artist)
-                .presentationDetents([.large])
-        case .album(let album):
-            AlbumSheet(album: album)
-                .presentationDetents([.large])
-        case .playlist(let playlist):
-            PlaylistSheet(playlist: playlist)
-                .presentationDetents([.large])
-        case .genre(let genre):
-            GenreSheet(genre: genre)
-                .presentationDetents([.large])
-        case .mood(let mood):
-            MoodSheet(mood: mood)
-                .presentationDetents([.large])
-        case .topPicks:
-            TopPicksSheet()
-                .presentationDetents([.large])
-        case .history:
-            HistorySheet()
-                .presentationDetents([.large])
-        case .favorites:
-            FavoritesSheet()
-                .presentationDetents([.large])
-        case .listeningTogether:
-            ListeningTogetherSheet()
-                .presentationDetents([.large])
-        }
-    }
-}
-
-private struct TabStack: View {
-    let tab: AppTab
-    @Environment(AppRouter.self) private var router
-    @Environment(PlayerController.self) private var player
-    @Environment(AppModel.self) private var model
-    @Environment(AppSettings.self) private var settings
-    @Environment(LikeState.self) private var likeState
-    @Environment(SearchHistory.self) private var searchHistory
-
-    var body: some View {
-        NavigationStack(path: $router.paths[tab]) {
-            tabContent
-                .navigationDestination(for: Route.self) { route in
-                    RouteDestination(route: route)
-                }
-        }
-        .environment(router)
-        .environment(player)
-        .environment(model)
-        .environment(settings)
-        .environment(likeState)
-        .environment(searchHistory)
-    }
-
-    @ViewBuilder private var tabContent: some View {
-        switch tab {
-        case .home: HomeView()
-        case .search: SearchView()
-        case .library: LibraryView()
-        case .more: MoreView()
-        }
-    }
-}
-
-private struct RouteDestination: View {
-    let route: Route
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerController.self) private var player
-
-    var body: some View {
-        switch route {
-        case .artist(let artist): ArtistDetailView(artist: artist)
-        case .album(let album): AlbumDetailView(album: album)
-        case .playlist(let playlist): PlaylistDetailView(playlist: playlist)
-        case .genre(let genre): GenreDetailView(genre: genre)
-        case .mood(let mood): MoodDetailView(mood: mood)
-        case .radio(let station): RadioDetailView(station: station)
-        case .topPicks: TopPicksView()
-        case .history: HistoryView()
-        case .favorites: FavoritesView()
-        case .downloads: DownloadsView()
-        case .connect: ConnectView()
-        case .backup: BackupView()
-        case .karaoke: KaraokeView()
-        case .automix: AutomixView()
-        case .listeningTogether: ListeningTogetherView()
+        case .partyInvite:
+            NavigationStack { ListenTogetherScreen() }
+        case .update(let update):
+            UpdateSheet(update: update)
         }
     }
 }
