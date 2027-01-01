@@ -1,0 +1,22 @@
+diff --git a/App/BitChord/Services/PlayerController.swift b/App/BitChord/Services/PlayerController.swift
+index 2c7e868..f45b582 100644
+--- a/App/BitChord/Services/PlayerController.swift
++++ b/App/BitChord/Services/PlayerController.swift
+@@ -212,11 +212,13 @@ final class PlayerController {
+         bindQueue()
+         bindMusicOnlyConversion()
+         engine.videoTransitionHandler = self
+-        self.video.onIncomingVideoFailed = { [weak self] videoId, _ in
+-            guard let self, self.videoTransitionStatus != .idle else { return }
+-            let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
+-            self.showVideoTransitionFailure(for: itemID)
+-            DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")
++        self.video.onIncomingVideoFailed = { [weak self] videoId, error in
++            Task { @MainActor [weak self] in
++                guard let self, self.videoTransitionStatus != .idle else { return }
++                let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
++                self.showVideoTransitionFailure(for: itemID)
++                DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId), error: \(String(describing: error))")
++            }
+         }
+     }
