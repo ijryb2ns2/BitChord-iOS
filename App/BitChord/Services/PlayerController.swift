@@ -107,26 +107,157 @@ final class PlayerController {
 
     // MARK: Observable state
 
-    var currentSong: Song?
-    var currentItem: PlayableItem?
-    var queueItems: [PlayableItem] { queue.items }
-    var queueSource: QueueSource { queue.source }
-    var queueTitle: String? { queue.title }
-    var isPlaying = false
-    var isBuffering = false
-    var position: TimeInterval = 0
-    var duration: TimeInterval = 0
-    var volume: Float = 1
+    /// The resolved stream behind the current track: its source and declared format (stats for
+    /// nerds), loudness. Nil until the stream resolves, and for files on the device.
+    private(set) var currentStream: ResolvedStream?
+    /// The latest queue action's notice, for the toast above the mini player.
+    var notice: QueueNotice?
+    /// A version swap (song ↔ video, revert, upgrade) is under way.
+    private(set) var isSwappingVersion = false
+    /// How far the last song ↔ music video switch got lining the two cuts up (fetching,
+    /// measuring, aligned with its offset, failed), for stats for nerds. Scoped to its pair: a
+    /// view should ignore a status whose ids don't name the playing track.
+    var versionAlignment: VersionAlignmentStatus?
+    /// In a Listen Together party: transitions stay off (every device must change track at the
+    /// same moment) and Automix measures nothing.
+    var isInParty = false {
+        didSet {
+            if isInParty { karaoke?.stop() }
+            updateTransitionSuspension()
+        }
+    }
+    /// The active stem-separation session, if one is running.
+    var karaoke: KaraokePlayback?
+    /// Device/thermal/memory checks for the SCNet model.
+    let karaokeSafety = KaraokeSafety()
+    /// In-flight model release after a Karaoke session stops.
+    var karaokeRelease: Task<Void, Never>?
+
+    /// Set while the queue follows a move the engine already made, so the queue's report of it
+    /// isn't loaded into the engine a second time.
+    @ObservationIgnored private var followingEngine = false
+    @ObservationIgnored private var lastStartedSong: Song?
+    /// The row whose other cut a version swap is loading (Android's `swappingMediaId`): when that
+    /// row starts, the listen it carries on must not be booked as a new play. Consumed by the next
+    /// start, whatever it is, so a swap whose load failed can never swallow the track after it.
+    @ObservationIgnored private var swappedRow: (queueEntryId: String?, videoId: String)?
+    /// The last checkpointed position of each item, in ms. The engine resets its own `position`
+    /// before announcing a track it had to open itself (nothing preloaded, or a skip), so the
+    /// track that just ended is read from here.
+    @ObservationIgnored private var lastCheckpointMs: [String: Int64] = [:]
+    /// The item whose first checkpoint is still to come: the engine takes it before it has moved
+    /// its position onto the new item, so on a preloaded advance it carries the track before's end.
+    @ObservationIgnored private var awaitingFirstCheckpoint: String?
+    @ObservationIgnored private var lastReportedPlaying = false
+    @ObservationIgnored private var reopenCount = 0
+    @ObservationIgnored private var holdingTransitionsForSwap = false
+    /// A video the listener deliberately switched back to from its audio version: the music-only
+    /// preference must leave it alone until the playing song changes (Android's `keepVideoId`).
+    @ObservationIgnored private var keepVideoId: String?
+    /// The last cache read-ahead update this player asked for. Cache updates are chained through
+    /// this so a stop's cancellation can never overtake the plan a queue set right after it.
+    @ObservationIgnored private var readAheadJob: Task<Void, Never>?
+    /// How long after a track starts the partial add-on copies behind it are dropped (Android's
+    /// `FOREIGN_CACHE_PURGE_DELAY_MS`): long enough for a crossfade to be done with the outgoing
+    /// track, and for a run of skips to come to rest.
+    @ObservationIgnored var addonCachePurgeDelay: Duration = .seconds(30)
+    @ObservationIgnored private var addonCachePurge: Task<Void, Never>?
+    /// Streams that resolved for a queue row *before* it became the current track, keyed by engine
+    /// item id. The engine preloads the next item for a gapless or crossfaded advance, so its stream
+    /// resolves while the previous song still plays; holding it here lets ``trackStarted(_:reason:)``
+    /// apply it the moment the row is reached, exactly as a live resolution would. Bounded to a
+    /// handful, and pruned to the rows still queued.
+    @ObservationIgnored private var heldStreams: [String: ResolvedStream] = [:]
+    /// The order ids were first held in, so the bound drops the oldest first.
+    @ObservationIgnored private var heldStreamOrder: [String] = []
+    /// Where the engine's last failure left the playhead, by engine item id: a fallback to YouTube
+    /// picks up there.
+    @ObservationIgnored private var failedAt: (itemID: String, position: TimeInterval)?
+    /// How many resolved-but-not-yet-current streams to keep. Two decks preload at most a couple of
+    /// items; a handful covers a rapid skip through the queue.
+    private static let heldStreamLimit = 8
+
+    init(
+        engine: AudioPlayerEngine,
+        queue: PlaybackQueueController,
+        settings: AppSettings,
+        sources: PlaybackSourceFactory,
+        video: VideoPlaybackCoordinator? = nil,
+        likeState: LikeState,
+        processors: [AudioDSPProcessor] = []
+    ) {
+        self.engine = engine
+        self.queue = queue
+        self.settings = settings
+        self.sources = sources
+        self.video = video ?? VideoPlaybackCoordinator(resolver: NullVideoStreamResolver())
+        self.likeState = likeState
+        self.processors = processors
+        queue.queueLabel = L10n.queue
+        queue.onCurrentItemChange = { [weak self] change in self?.queueDidChangeItem(change) }
+        engine.delegate = self
+        engine.sourceRecovery = { [weak self, sources] item, reason in
+            if let self, await self.fellBackToYouTube(item, reason: reason) { return nil }
+            return await sources.recoveredSource(for: item, reason: reason)
+        }
+        sources.onResolved = { [weak self] itemID, stream in self?.streamResolved(itemID: itemID, stream: stream) }
+        sources.onOpenedFromDisk = { [weak self] itemID in self?.openedFromDisk(itemID: itemID) }
+        sources.onLoudness = { [weak self] videoId in
+            guard let self else { return }
+            for processor in self.processors { processor.loudnessArrived(forTrack: videoId) }
+            // A lossless copy that began with no figure plays with no tap: this gives it one.
+            self.engine.audioProcessingDidChange()
+        }
+        bindSettings()
+        bindQueue()
+        bindMusicOnlyConversion()
+        engine.crossfade.videoTransitionHandler = self
+        self.video.onIncomingVideoFailed = { [weak self] videoId, _ in
+            guard let self, self.videoTransitionStatus != .idle else { return }
+            let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
+            self.showVideoTransitionFailure(for: itemID)
+            DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")
+        }
+    }
+
+    // MARK: - What the UI reads
+
+    var queueState: PlaybackQueueState { queue.state }
+    var currentSong: Song? { queue.currentSong }
+    var currentIndex: Int { queue.state.currentIndex }
+    var songs: [Song] { queue.state.songs }
+    var hasNext: Bool { queue.state.hasNext }
+    var hasPrevious: Bool { queue.state.hasPrevious }
+    var isPlaying: Bool { engine.isPlaying }
+    /// What the play/pause button shows: true while buffering towards play.
+    var playWhenReady: Bool { engine.playWhenReady }
+    var isBuffering: Bool { engine.isBuffering }
+    /// Seconds into the current track. Read it only where a scrubber is drawn: it changes four
+    /// times a second.
+    var position: TimeInterval { engine.position }
+    /// The decoder's length once known, else the catalogue's; 0 when unknown.
+    var duration: TimeInterval {
+        if engine.duration > 0 { return engine.duration }
+        if let currentSong { return Double(currentSong.durationMs) / 1000 }
+        return 0
+    }
+    var volume: Float {
+        get { engine.volume }
+        set { engine.setVolume(newValue) }
+    }
     var repeatMode: RepeatMode { queue.repeatMode }
     var shuffleEnabled: Bool { queue.shuffleEnabled }
-    var pipelineStatus: PipelineStatus = .idle
-    var notice: QueueNotice?
-    var lyrics: LyricsResult?
-    var lyricsLoading = false
-    var lyricsError: String?
-    var isLyricsVisible = false
-    var videoTransitionStatus: VideoTransitionStatus = .idle
-    var failedVideoTransitionID: String?
+    var pipelineStatus: PipelineStatus {
+        if engine.isBuffering { return .buffering }
+        if engine.isPlaying { return .playing }
+        if engine.playWhenReady { return .resolving }
+        return .paused
+    }
+    var isMusicOnly: Bool {
+        get { settings.preferMusicOnly }
+        set { settings.preferMusicOnly = newValue }
+    }
+    var isLyricsVisible: Bool { lyricsVisible }
     var currentVideoId: String? { video.currentVideoId }
     var videoPlayer: AVPlayer? { video.player }
     var videoLayer: AVPlayerLayer? { video.layer }
@@ -138,146 +269,23 @@ final class PlayerController {
         if case .unavailable(let message) = video.state { return message }
         return nil
     }
-    var isVersionSwitching = false
-    var versionSwitchingSongId: String?
-    var isSwappingVersion = false
-    var swapProgress: Double = 0
-    var versionSwapError: String?
-    var isMusicOnly = false
-    var isInParty = false
-    var controlsLocked = false
-    var hasActiveQueue: Bool { !queue.items.isEmpty }
+    var versionSwitchingSongId: String? { swappingSongID }
+    var swapProgress: Double { swapProgressValue }
+    var versionSwapError: String? { versionSwapErrorMessage }
+    var controlsLocked: Bool { partyTransport != nil && isInParty }
+    var currentItem: PlayableItem? { queue.currentItem }
+    var queueItems: [PlayableItem] { queue.items }
+    var queueSource: QueueSource { queue.source }
+    var queueTitle: String? { queue.title }
     var canSkipNext: Bool { queue.canSkipNext }
     var canSkipPrevious: Bool { queue.canSkipPrevious }
-    var currentIndex: Int? { queue.currentIndex }
+    var hasActiveQueue: Bool { !queue.items.isEmpty }
 
-    private var engineTask: Task<Void, Never>?
-    private var lyricsTask: Task<Void, Never>?
-    private var noticeTask: Task<Void, Never>?
-    private var videoFailureDismissTask: Task<Void, Never>?
-    private var versionSwapTask: Task<Void, Never>?
-    private var preheatTask: Task<Void, Never>?
-    private var lastProgressSave: Date = .distantPast
-    private var lastSavedPosition: TimeInterval = 0
-    private var didStartCurrent = false
-    private var previousSong: Song?
-    private var previousListened = false
-    private var previousPositionMs: Int64 = 0
-    private var currentCheckpoint: PlaybackCheckpoint?
-    private var musicOnlyHold: PlayableItem?
-    private var musicOnlyWaitingForSwap = false
-    private var musicOnlyWaitingForMix = false
-    private var holdingTransitionsForSwap = false
-    private var pendingVideoTransition: PlayableItem?
-    private var pendingVideoTransitionCue: TimeInterval = 0
-    private var pendingVideoTransitionPlaying = false
-    private var lastVideoTransitionPosition: TimeInterval = 0
-    private var videoTransitionRafTask: Task<Void, Never>?
-    private var didPreheatCurrentVideo = false
+    // MARK: - Playback actions
 
-    init(
-        engine: AudioPlayerEngine,
-        queue: PlaybackQueueController,
-        settings: AppSettings,
-        sources: PlaybackSourceFactory,
-        video: VideoPlaybackCoordinator,
-        likeState: LikeState,
-        processors: [AudioDSPProcessor] = []
-    ) {
-        self.engine = engine
-        self.queue = queue
-        self.settings = settings
-        self.sources = sources
-        self.video = video
-        self.likeState = likeState
-        self.processors = processors
-        self.volume = settings.volume
-        self.isMusicOnly = settings.preferMusicOnly
-        video.onIncomingVideoFailed = { [weak self] videoId, error in
-            Task { @MainActor in
-                self?.handleIncomingVideoFailure(videoId: videoId, error: error)
-            }
-        }
-        engineTask = Task { [weak self] in
-            await self?.observeEngine()
-        }
-        bindQueue()
-        restorePersistedQueue()
-    }
-
-    deinit {
-        engineTask?.cancel()
-        lyricsTask?.cancel()
-        noticeTask?.cancel()
-        videoFailureDismissTask?.cancel()
-        versionSwapTask?.cancel()
-        preheatTask?.cancel()
-        videoTransitionRafTask?.cancel()
-    }
-
-    // MARK: - Observers
-
-    func addObserver(_ observer: PlaybackEventObserver) {
-        observers[ObjectIdentifier(observer)] = observer
-    }
-
-    func removeObserver(_ observer: PlaybackEventObserver) {
-        observers.removeValue(forKey: ObjectIdentifier(observer))
-    }
-
-    private func notifyObservers(_ block: (PlaybackEventObserver) -> Void) {
-        observers.values.forEach(block)
-    }
-
-    private func bindQueue() {
-        queue.onChange = { [weak self] in
-            Task { @MainActor in self?.handleQueueChange() }
-        }
-        queue.onCurrentChanged = { [weak self] item, previous in
-            Task { @MainActor in self?.handleCurrentChanged(item, previous: previous) }
-        }
-    }
-
-    private func handleQueueChange() {
-        notifyObservers { $0.playbackQueueDidChange() }
-    }
-
-    private func handleCurrentChanged(_ item: PlayableItem?, previous: PlayableItem?) {
-        currentItem = item
-        currentSong = item?.song
-        didStartCurrent = false
-        lyrics = nil
-        lyricsError = nil
-        lyricsTask?.cancel()
-        videoTransitionRafTask?.cancel()
-        pendingVideoTransition = nil
-        videoTransitionStatus = .idle
-        failedVideoTransitionID = nil
-        video.cancelTransition()
-        musicOnlyHold = nil
-        musicOnlyWaitingForSwap = false
-        musicOnlyWaitingForMix = false
-        holdingTransitionsForSwap = false
-        didPreheatCurrentVideo = false
-        preheatTask?.cancel()
-        if let item, item.song?.isVideo == true, !isMusicOnly {
-            video.preheat(videoId: item.song?.videoId ?? "")
-            didPreheatCurrentVideo = true
-        }
-    }
-
-    // MARK: - Queue playback
-
-    func playQueue(
-        _ items: [PlayableItem],
-        startAt index: Int = 0,
-        source: QueueSource = .unknown,
-        title: String? = nil
-    ) {
+    func playQueue(_ items: [PlayableItem], startAt index: Int = 0, source: QueueSource = .unknown, title: String? = nil) {
         queue.replace(items, startAt: index, source: source, title: title)
-        if let item = queue.current {
-            load(item: item, autoplay: true)
-        }
+        queue.playIndex(index)
     }
 
     func playNow(_ item: PlayableItem, source: QueueSource = .unknown, title: String? = nil) {
@@ -288,57 +296,51 @@ final class PlayerController {
         playNow(PlayableItem(song: song), source: source, title: title)
     }
 
-    func resumeCurrent() {
-        guard currentItem != nil else { return }
-        if engine.state == .idle, let item = currentItem {
-            load(item: item, autoplay: true)
+    func play() {
+        if queue.currentItem == nil, let first = queue.items.first {
+            queue.playIndex(0)
             return
         }
-        Task { await engine.play() }
+        engine.play()
+    }
+
+    func pause() {
+        engine.pause()
     }
 
     func togglePlayPause() {
-        guard currentItem != nil else {
-            if let first = queue.items.first {
-                load(item: first, autoplay: true)
-            }
-            return
-        }
-        if isPlaying {
-            pause()
-        } else {
-            resumeCurrent()
-        }
-    }
-
-    func play() { resumeCurrent() }
-
-    func pause() {
-        Task { await engine.pause() }
+        Task { await toggleTransport() }
     }
 
     func seek(to seconds: TimeInterval) {
-        let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
-        Task { await engine.seek(to: clamped) }
-        position = clamped
-        syncVideo(for: currentSong, position: clamped, isPlaying: isPlaying)
-        saveProgress(force: true)
+        let target = max(0, min(seconds, duration > 0 ? duration : seconds))
+        engine.seek(to: target)
+        if let song = currentSong {
+            syncVideo(for: song, position: target, isPlaying: engine.isPlaying)
+        }
+        queue.seekCurrent(to: target)
     }
 
-    func skipForward(_ seconds: TimeInterval = 15) { seek(to: position + seconds) }
+    func skipForward(_ seconds: TimeInterval = 15) {
+        seek(to: position + seconds)
+    }
 
     func skipBackward(_ seconds: TimeInterval = 15) {
-        if position > 3 { seek(to: 0) } else { seek(to: position - seconds) }
+        if position > 3 { seek(to: 0) } else { seek(to: max(0, position - seconds)) }
     }
 
     @discardableResult
     func next() -> Bool {
+        guard queue.canSkipNext else { return false }
         queue.next()
+        return true
     }
 
     @discardableResult
     func previous() -> Bool {
+        guard queue.canSkipPrevious else { return false }
         queue.previous()
+        return true
     }
 
     func jumpTo(index: Int) {
@@ -359,13 +361,18 @@ final class PlayerController {
 
     func clearQueue() {
         queue.clear()
-        stopPlayback()
+        engine.stop()
+        video.stop()
+        lyrics = nil
+        lyricsError = nil
+        lyricsVisible = false
+        notifyObservers { $0.playbackDidStop() }
     }
 
     func toggleShuffle() {
         queue.toggleShuffle()
         settings.shuffleEnabled = queue.shuffleEnabled
-        showNotice(queue.shuffleEnabled ? "Shuffle on" : "Shuffle off")
+        showNotice(queue.shuffleEnabled ? L10n.shuffleOn : L10n.shuffleOff)
     }
 
     func cycleRepeatMode() {
@@ -375,245 +382,27 @@ final class PlayerController {
     }
 
     func setVolume(_ value: Float) {
-        volume = max(0, min(1, value))
-        engine.setVolume(volume)
-        settings.volume = volume
+        engine.setVolume(max(0, min(1, value)))
+        settings.volume = engine.volume
     }
 
     func toggleLyrics() {
-        isLyricsVisible.toggle()
-        if isLyricsVisible, lyrics == nil, !lyricsLoading { loadLyrics() }
+        lyricsVisible.toggle()
+        if lyricsVisible, lyrics == nil, !lyricsLoading { loadLyrics() }
     }
 
     func toggleMusicOnly() {
-        isMusicOnly.toggle()
-        settings.preferMusicOnly = isMusicOnly
-        if isMusicOnly {
-            video.stop()
-            if let current = currentItem, current.song?.isVideo == true {
-                musicOnlyHold = current
-                musicOnlyWaitingForSwap = false
-                musicOnlyWaitingForMix = false
-                pendingVideoTransition = nil
-                video.cancelTransition()
-                videoTransitionStatus = .idle
-            }
-        } else if let held = musicOnlyHold {
-            musicOnlyHold = nil
-            if held.id == currentItem?.id {
-                syncVideo(for: held.song, position: position, isPlaying: isPlaying)
-            } else {
-                load(item: held, autoplay: isPlaying)
-            }
-        }
+        settings.preferMusicOnly.toggle()
+        bindMusicOnlyConversion()
     }
 
-    // MARK: - Internal loading
+    // MARK: - Lyrics
 
-    private func load(item: PlayableItem, autoplay: Bool) {
-        let previous = currentSong
-        let previousPosition = Int64(position * 1000)
-        let previousListened = previousListened
-        currentItem = item
-        currentSong = item.song
-        didStartCurrent = false
-        previousSong = previous
-        self.previousListened = previousListened
-        previousPositionMs = previousPosition
-        currentCheckpoint = nil
-        lyrics = nil
-        lyricsError = nil
-        lyricsTask?.cancel()
-        videoTransitionRafTask?.cancel()
-        pendingVideoTransition = nil
-        pendingVideoTransitionCue = 0
-        pendingVideoTransitionPlaying = false
-        lastVideoTransitionPosition = position
-        videoTransitionStatus = .idle
-        failedVideoTransitionID = nil
-        video.cancelTransition()
-        musicOnlyHold = nil
-        musicOnlyWaitingForSwap = false
-        musicOnlyWaitingForMix = false
-        holdingTransitionsForSwap = false
-        didPreheatCurrentVideo = false
-        preheatTask?.cancel()
-        pipelineStatus = .resolving
-        isBuffering = true
-        Task { await engine.load(item: item, autoplay: autoplay) }
-        if item.song?.isVideo == true, !isMusicOnly {
-            video.preheat(videoId: item.song?.videoId ?? "")
-            didPreheatCurrentVideo = true
-        }
-    }
-
-    private func stopPlayback() {
-        Task { await engine.stop() }
-        currentItem = nil
-        currentSong = nil
-        position = 0
-        duration = 0
-        isPlaying = false
-        isBuffering = false
-        pipelineStatus = .idle
-        lyrics = nil
-        lyricsError = nil
-        video.stop()
-        videoTransitionStatus = .idle
-        failedVideoTransitionID = nil
-        notifyObservers { $0.playbackDidStop() }
-    }
-
-    private func observeEngine() async {
-        for await event in engine.events {
-            await handleEngineEvent(event)
-        }
-    }
-
-    private func handleEngineEvent(_ event: PlaybackEvent) async {
-        switch event {
-        case .stateChanged(let state):
-            await handleState(state)
-        case .positionChanged(let seconds):
-            position = seconds
-            syncVideoIfNeeded()
-        case .durationChanged(let seconds):
-            duration = seconds
-        case .bufferingChanged(let buffering):
-            isBuffering = buffering
-            if buffering { pipelineStatus = .buffering } else if isPlaying { pipelineStatus = .playing }
-        case .progress(let checkpoint):
-            handleCheckpoint(checkpoint)
-        case .failed(let message):
-            pipelineStatus = .failed(message)
-            isBuffering = false
-            lyricsLoading = false
-            lyricsError = message
-        case .ended:
-            handleEnded()
-        case .queueChanged:
-            notifyObservers { $0.playbackQueueDidChange() }
-        }
-    }
-
-    private func handleState(_ state: PlaybackState) async {
-        switch state {
-        case .idle:
-            isPlaying = false
-            isBuffering = false
-            pipelineStatus = .idle
-        case .resolving:
-            pipelineStatus = .resolving
-            isBuffering = true
-        case .buffering:
-            pipelineStatus = .buffering
-            isBuffering = true
-        case .playing:
-            let wasPlaying = isPlaying
-            isPlaying = true
-            isBuffering = false
-            pipelineStatus = .playing
-            if !wasPlaying { notifyPlayingChanged() }
-            if let song = currentSong { syncVideo(for: song, position: position, isPlaying: true) }
-        case .paused:
-            isPlaying = false
-            isBuffering = false
-            pipelineStatus = .paused
-            notifyPlayingChanged()
-            if let song = currentSong { syncVideo(for: song, position: position, isPlaying: false) }
-        case .ended:
-            isPlaying = false
-            pipelineStatus = .ended
-        case .failed(let message):
-            pipelineStatus = .failed(message)
-            isBuffering = false
-        }
-    }
-
-    private func handleCheckpoint(_ checkpoint: PlaybackCheckpoint) {
-        currentCheckpoint = checkpoint
-        position = checkpoint.position
-        duration = checkpoint.duration
-        isPlaying = checkpoint.isPlaying
-        if !didStartCurrent, let song = currentSong {
-            didStartCurrent = true
-            notifyObservers {
-                $0.playback(
-                    didStart: song,
-                    durationMs: Int64(checkpoint.duration * 1000),
-                    isPlaying: checkpoint.isPlaying,
-                    previous: previousSong,
-                    previousListened: previousListened,
-                    previousPositionMs: previousPositionMs
-                )
-            }
-            previousSong = nil
-            previousListened = false
-            previousPositionMs = 0
-            loadLyrics()
-            if song.isVideo, !isMusicOnly {
-                syncVideo(for: song, position: checkpoint.position, isPlaying: checkpoint.isPlaying)
-            }
-        }
-        notifyObservers {
-            $0.playback(
-                progress: currentSong ?? checkpoint.song,
-                positionMs: Int64(checkpoint.position * 1000),
-                durationMs: Int64(checkpoint.duration * 1000),
-                isPlaying: checkpoint.isPlaying
-            )
-        }
-        saveProgressIfNeeded(checkpoint: checkpoint)
-    }
-
-    private func handleEnded() {
-        saveProgress(force: true)
-        let advanced = next()
-        if !advanced {
-            isPlaying = false
-            pipelineStatus = .ended
-            video.pauseIfNeeded()
-        }
-    }
-
-    private func notifyPlayingChanged() {
-        guard let song = currentSong else { return }
-        notifyObservers {
-            $0.playback(
-                didChangePlaying: isPlaying,
-                song: song,
-                positionMs: Int64(position * 1000),
-                durationMs: Int64(duration * 1000)
-            )
-        }
-    }
-
-    private func syncVideoIfNeeded() {
-        guard let song = currentSong else { return }
-        syncVideo(for: song, position: position, isPlaying: isPlaying)
-    }
-
-    private func syncVideo(for song: Song?, position: TimeInterval, isPlaying: Bool) {
-        guard let song, song.isVideo, !isMusicOnly else {
-            video.stop()
-            return
-        }
-        video.play(song: song, position: position, isPlaying: isPlaying)
-    }
-
-    private func saveProgressIfNeeded(checkpoint: PlaybackCheckpoint) {
-        let now = Date()
-        guard now.timeIntervalSince(lastProgressSave) >= 5 || abs(checkpoint.position - lastSavedPosition) >= 10 else { return }
-        lastProgressSave = now
-        lastSavedPosition = checkpoint.position
-        saveProgress(force: false)
-    }
-
-    private func saveProgress(force: Bool) {
-        guard let item = currentItem, let song = item.song else { return }
-        let ms = Int64(position * 1000)
-        queue.saveCheckpoint(itemID: item.id, positionMs: ms, durationMs: Int64(duration * 1000), isPlaying: isPlaying)
-    }
+    var lyrics: LyricsResult?
+    var lyricsLoading = false
+    var lyricsError: String?
+    private var lyricsVisible = false
+    private var lyricsTask: Task<Void, Never>?
 
     private func loadLyrics() {
         guard let song = currentSong else { return }
@@ -634,79 +423,58 @@ final class PlayerController {
         }
     }
 
-    private func restorePersistedQueue() {
-        queue.restore()
-        if let item = queue.current {
-            currentItem = item
-            currentSong = item.song
-            if let checkpoint = queue.checkpoint(for: item.id) {
-                position = checkpoint.positionMs / 1000
-                duration = checkpoint.durationMs / 1000
-            }
-        }
-    }
-
-    private func showNotice(_ message: String) {
-        notice = QueueNotice(message: message)
-        noticeTask?.cancel()
-        noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.4))
-            guard !Task.isCancelled else { return }
-            self?.notice = nil
-        }
-    }
-
     // MARK: - Version swap
+
+    private var swappingSongID: String?
+    private var swapProgressValue: Double = 0
+    private var versionSwapErrorMessage: String?
+    private var versionSwapTask: Task<Void, Never>?
 
     func swapCurrentVersion(to candidate: Song) {
         guard let current = currentItem else {
-            versionSwapError = "No current track"
+            versionSwapErrorMessage = L10n.noCurrentTrack
             return
         }
         guard candidate.id != current.song?.id else { return }
-        isVersionSwitching = true
+        swappingSongID = current.song?.id
         isSwappingVersion = true
-        versionSwitchingSongId = current.song?.id
-        swapProgress = 0
-        versionSwapError = nil
+        swapProgressValue = 0
+        versionSwapErrorMessage = nil
         holdingTransitionsForSwap = true
         versionSwapTask?.cancel()
         versionSwapTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.engine.swapVersion(
+                try await engine.swapVersion(
                     current: current,
                     candidate: candidate,
                     progress: { value in
-                        Task { @MainActor in self.swapProgress = value }
+                        Task { @MainActor in self.swapProgressValue = value }
                     }
                 )
                 guard !Task.isCancelled else { return }
                 let swapped = PlayableItem(song: candidate, source: current.source)
-                self.queue.replaceCurrent(with: swapped)
-                self.currentItem = swapped
-                self.currentSong = candidate
-                self.notifyObservers { $0.playback(didSwapTo: candidate) }
-                self.isVersionSwitching = false
+                queue.replaceCurrent(with: swapped)
+                notifyObservers { $0.playback(didSwapTo: candidate) }
                 self.isSwappingVersion = false
-                self.versionSwitchingSongId = nil
+                self.swappingSongID = nil
                 self.holdingTransitionsForSwap = false
-                if let held = self.musicOnlyHold {
-                    self.musicOnlyHold = nil
-                    self.load(item: held, autoplay: self.isPlaying)
-                }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.versionSwapError = error.localizedDescription
-                self.isVersionSwitching = false
+                self.versionSwapErrorMessage = error.localizedDescription
                 self.isSwappingVersion = false
-                self.versionSwitchingSongId = nil
+                self.swappingSongID = nil
                 self.holdingTransitionsForSwap = false
             }
         }
     }
 
-    // MARK: - Video transition
+    // MARK: - Video transitions
+
+    var videoTransitionStatus: VideoTransitionStatus = .idle
+    var failedVideoTransitionID: String?
+    private var videoFailureDismissTask: Task<Void, Never>?
+    private var transitionRafTask: Task<Void, Never>?
 
     func prepareVideoTransition(to incoming: PlayableItem, cue: TimeInterval, isPlaying: Bool) {
         guard videoTransitionAllowed(outgoing: currentItem, incoming: incoming) else {
@@ -714,9 +482,6 @@ final class PlayerController {
             videoTransitionStatus = .idle
             return
         }
-        pendingVideoTransition = incoming
-        pendingVideoTransitionCue = cue
-        pendingVideoTransitionPlaying = isPlaying
         videoTransitionStatus = .preparing
         video.prepareTransition(incoming: incoming, cue: cue, isPlaying: isPlaying)
     }
@@ -727,16 +492,13 @@ final class PlayerController {
             videoTransitionStatus = .idle
             return
         }
-        pendingVideoTransition = incoming
-        pendingVideoTransitionCue = cue
-        pendingVideoTransitionPlaying = isPlaying
         videoTransitionStatus = .transitioning
         video.startTransition(incoming: incoming, cue: cue, isPlaying: isPlaying)
-        startTransitionProgressLoop()
+        startTransitionProgressLoop(cue: cue)
     }
 
     func finishVideoTransition(to incoming: PlayableItem) {
-        videoTransitionRafTask?.cancel()
+        transitionRafTask?.cancel()
         guard let song = incoming.song else {
             video.cancelTransition()
             videoTransitionStatus = .idle
@@ -744,38 +506,24 @@ final class PlayerController {
         }
         video.finishTransition(song: song, position: engine.position, isPlaying: engine.playWhenReady)
         videoTransitionStatus = .idle
-        pendingVideoTransition = nil
     }
 
     func cancelVideoTransition() {
-        videoTransitionRafTask?.cancel()
+        transitionRafTask?.cancel()
         video.cancelTransition()
         videoTransitionStatus = .idle
-        pendingVideoTransition = nil
     }
 
-    private func startTransitionProgressLoop() {
-        videoTransitionRafTask?.cancel()
-        videoTransitionRafTask = Task { [weak self] in
+    private func startTransitionProgressLoop(cue: TimeInterval) {
+        transitionRafTask?.cancel()
+        transitionRafTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let current = self.engine.position
-                let target = self.pendingVideoTransitionCue
-                let denominator = max(0.01, target - self.lastVideoTransitionPosition)
-                let progress = min(1, max(0, (current - self.lastVideoTransitionPosition) / denominator))
+                let progress = min(1, max(0, self.engine.position / max(0.01, cue)))
                 self.video.updateTransitionProgress(progress)
                 try? await Task.sleep(for: .milliseconds(33))
             }
         }
-    }
-
-    private func handleIncomingVideoFailure(videoId: String, error: Error?) {
-        if let incoming = pendingVideoTransition, incoming.song?.videoId == videoId {
-            showVideoTransitionFailure(for: incoming.id)
-        } else {
-            showVideoTransitionFailure()
-        }
-        videoTransitionStatus = .failed
     }
 
     private func showVideoTransitionFailure(for itemID: String? = nil) {
@@ -794,14 +542,213 @@ final class PlayerController {
         guard !isInParty,
               !isSwappingVersion,
               !holdingTransitionsForSwap,
-              !musicOnlyWaitingForSwap,
-              !musicOnlyWaitingForMix,
-              musicOnlyHold == nil,
               !settings.preferMusicOnly else { return false }
         guard incoming.song?.isVideo == true, incoming.song?.videoId.isEmpty == false else { return false }
         if let outgoing {
             guard outgoing.song?.isVideo == true, outgoing.song?.videoId.isEmpty == false else { return false }
         }
         return true
+    }
+
+    // MARK: - Queue wiring
+
+    private func bindQueue() {
+        queue.onChange = { [weak self] in
+            Task { @MainActor in self?.handleQueueChange() }
+        }
+    }
+
+    private func handleQueueChange() {
+        notifyObservers { $0.playbackQueueDidChange() }
+    }
+
+    private func queueDidChangeItem(_ change: QueueCurrentItemChange) {
+        let previous = change.previous
+        let current = change.current
+        if let current, current.id != lastStartedSong?.id {
+            lastStartedSong = current.song
+            lyrics = nil
+            lyricsError = nil
+            lyricsTask?.cancel()
+            loadLyrics()
+            if current.song?.isVideo == true, !settings.preferMusicOnly {
+                video.preheat(videoId: current.song?.videoId ?? "")
+            }
+        }
+        if change.reason == .manual {
+            video.cancelTransition()
+            videoTransitionStatus = .idle
+        }
+    }
+
+    private func bindSettings() {
+        settings.onChange = { [weak self] key in
+            Task { @MainActor in
+                guard let self else { return }
+                switch key {
+                case .volume:
+                    self.engine.setVolume(self.settings.volume)
+                case .shuffleEnabled:
+                    self.queue.shuffleEnabled = self.settings.shuffleEnabled
+                case .repeatMode:
+                    self.queue.repeatMode = self.settings.repeatMode
+                case .preferMusicOnly:
+                    self.bindMusicOnlyConversion()
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func bindMusicOnlyConversion() {
+        if settings.preferMusicOnly {
+            video.stop()
+        } else if let song = currentSong, song.isVideo, keepVideoId == nil {
+            syncVideo(for: song, position: engine.position, isPlaying: engine.isPlaying)
+        }
+    }
+
+    private func syncVideo(for song: Song?, position: TimeInterval, isPlaying: Bool) {
+        guard let song, song.isVideo, !settings.preferMusicOnly else {
+            video.stop()
+            return
+        }
+        video.play(song: song, position: position, isPlaying: isPlaying)
+    }
+
+    // MARK: - Engine delegate
+
+    private func trackStarted(_ item: PlayableItem, reason: PlaybackStartReason) {
+        let song = item.song
+        let positionMs = Int64(engine.position * 1000)
+        let durationMs = Int64(engine.duration * 1000)
+        let previous = queue.previousSong
+        let previousPosition = lastCheckpointMs[item.id] ?? 0
+        let listened = queue.previousWasListened
+        if let swappedRow, swappedRow.queueEntryId == item.id || swappedRow.videoId == song?.videoId {
+            self.swappedRow = nil
+            notifyObservers { $0.playback(didSwapTo: song ?? Song.empty) }
+            return
+        }
+        if reason == .preload {
+            awaitingFirstCheckpoint = item.id
+            return
+        }
+        awaitingFirstCheckpoint = nil
+        lastStartedSong = song
+        notifyObservers {
+            $0.playback(
+                didStart: song ?? Song.empty,
+                durationMs: durationMs,
+                isPlaying: engine.isPlaying,
+                previous: previous,
+                previousListened: listened,
+                previousPositionMs: previousPosition
+            )
+        }
+        if let song, song.isVideo, !settings.preferMusicOnly {
+            syncVideo(for: song, position: engine.position, isPlaying: engine.isPlaying)
+        }
+        loadLyrics()
+    }
+
+    private func engineStateChanged(_ state: PlaybackState) {
+        switch state {
+        case .playing:
+            if !lastReportedPlaying {
+                lastReportedPlaying = true
+                notifyPlayingChanged()
+            }
+        case .paused, .idle, .ended, .buffering, .resolving, .failed:
+            if lastReportedPlaying {
+                lastReportedPlaying = false
+                notifyPlayingChanged()
+            }
+        }
+    }
+
+    private func notifyPlayingChanged() {
+        guard let song = currentSong else { return }
+        notifyObservers {
+            $0.playback(
+                didChangePlaying: engine.isPlaying,
+                song: song,
+                positionMs: Int64(engine.position * 1000),
+                durationMs: Int64(engine.duration * 1000)
+            )
+        }
+    }
+
+    private func checkpoint(_ checkpoint: PlaybackCheckpoint) {
+        let itemID = checkpoint.itemID
+        lastCheckpointMs[itemID] = Int64(checkpoint.position * 1000)
+        if awaitingFirstCheckpoint == itemID {
+            awaitingFirstCheckpoint = nil
+            trackStarted(PlayableItem(id: itemID, song: currentSong ?? Song.empty), reason: .preload)
+        }
+        guard let song = currentSong else { return }
+        notifyObservers {
+            $0.playback(
+                progress: song,
+                positionMs: Int64(checkpoint.position * 1000),
+                durationMs: Int64(checkpoint.duration * 1000),
+                isPlaying: checkpoint.isPlaying
+            )
+        }
+        queue.saveCheckpoint(itemID: itemID, positionMs: Int64(checkpoint.position * 1000), durationMs: Int64(checkpoint.duration * 1000), isPlaying: checkpoint.isPlaying)
+    }
+
+    private func playbackEnded() {
+        queue.markCurrentListened()
+        if queue.canSkipNext {
+            queue.next()
+        } else {
+            engine.pause()
+        }
+    }
+
+    private func playbackFailed(_ message: String) {
+        versionSwapErrorMessage = message
+        showNotice(message)
+    }
+
+    // MARK: - Likes and observers
+
+    func toggleLike() {
+        guard let song = currentSong else { return }
+        let next = likeState.status(for: song) == .liked ? LikeStatus.neutral : .liked
+        likeState.set(next, for: song)
+        notifyObservers { $0.playback(didChangeLike: next, song: song) }
+        Task { try? await rate?(song.id, next) }
+    }
+
+    func toggleDislike() {
+        guard let song = currentSong else { return }
+        let next = likeState.status(for: song) == .disliked ? LikeStatus.neutral : .disliked
+        likeState.set(next, for: song)
+        notifyObservers { $0.playback(didChangeLike: next, song: song) }
+        Task { try? await rate?(song.id, next) }
+    }
+
+    func addObserver(_ observer: PlaybackEventObserver) {
+        observers[ObjectIdentifier(observer)] = observer
+    }
+
+    func removeObserver(_ observer: PlaybackEventObserver) {
+        observers.removeValue(forKey: ObjectIdentifier(observer))
+    }
+
+    private func notifyObservers(_ block: (PlaybackEventObserver) -> Void) {
+        observers.values.forEach(block)
+    }
+
+    private func showNotice(_ message: String) {
+        notice = QueueNotice(message: message)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
     }
 }
