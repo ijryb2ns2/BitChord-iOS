@@ -239,7 +239,7 @@ struct LyricsPanelContent: View {
                     subLines: subLines,
                     trackKey: trackKey,
                     clock: clock,
-                    playing: isPlaying && chrome.active,
+                    playing: isPlaying && chrome.active && !(player?.currentSong?.isVideo ?? false),
                     blurEnabled: settings.lyricsBlur && !settings.reduceDynamicBlur,
                     glowing: !reduceMotion && !settings.reduceDynamicBlur && settings.lyricsBlur,
                     rises: !systemReduceMotion,
