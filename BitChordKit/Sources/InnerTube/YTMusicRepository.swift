@@ -395,7 +395,8 @@ public final class YTMusicRepository: Sendable {
         // A live cut, a remix and a cover are different recordings, not the music video the label
         // published: a queue or a search that offers one is offering the wrong picture.
         let words = ["lyric", "visualiser", "visualizer", "audio", "fan made", "fanmade", "reaction",
-                     "live", "remix", "cover", "sped up", "concert", "performance"]
+                     "live", "remix", "cover", "sped up", "slowed", "concert", "performance",
+                     "behind the scenes", "interview", "official audio", "sped-up", "slowed-down"]
         return words.contains { text.contains($0) }
     }
 
@@ -450,16 +451,17 @@ public final class YTMusicRepository: Sendable {
                 if case .track(let found) = result { return found }
                 return nil
             }
-            // A lyric video or a visualiser is the same recording as the song but not the music
-            // video the listener asked to see: when a clean upload is among the results the noisy
-            // ones leave contention, so "convert to video" lands on the official cut.
+            // A lyric video, a visualiser, a live cut, a remix or a cover are the same recording
+            // but not the music video the listener asked to see. If the search only returned those,
+            // switching to one of them reads as "it grabbed the wrong picture" — a miss is the
+            // quieter answer, and the row can be tried again rather than landing on a live take.
             let clean = candidates.filter { !Self.isNotMusicVideoUpload($0.title) }
-            let pool = clean.isEmpty ? candidates : clean
+            guard !clean.isEmpty else { continue }
             // The label's own cut first: a re-upload can match the words just as well and still
             // be the wrong picture, which is what "sometimes it grabs the wrong video" is.
-            let official = pool.filter { Self.isOfficialMusicVideo($0.title) }
-            let match = matcher.bestMatch(among: official.isEmpty ? pool : official, for: song)
-                ?? (official.isEmpty ? nil : matcher.bestMatch(among: pool, for: song))
+            let official = clean.filter { Self.isOfficialMusicVideo($0.title) }
+            let match = matcher.bestMatch(among: official.isEmpty ? clean : official, for: song)
+                ?? (official.isEmpty ? nil : matcher.bestMatch(among: clean, for: song))
             if let match {
                 DebugLog.d(Self.log, "video switch: '\(song.title)' -> '\(match.title)' (\(query))")
                 await caches.storeVideoVersion(Self.asVideo(match), for: song.videoId)
