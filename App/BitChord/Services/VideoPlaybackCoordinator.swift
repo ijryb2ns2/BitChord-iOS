@@ -1,117 +1,123 @@
+import Foundation
 import AVFoundation
-import BitChordCore
-import Playback
-import StreamResolution
-import UIKit
+import Combine
+import BitChordKit
 
-/// Owns the optional picture layer for a music-video row.
-///
-/// Audio still goes through the existing engine, cache, analysis and Automix pipeline. This
-/// coordinator only resolves a separate video-only URL and mirrors the engine's transport state.
-/// A failed or unsupported picture stream never stops audio playback.
 @MainActor
 final class VideoPlaybackCoordinator: NSObject, ObservableObject {
-    enum State: Equatable {
-        case idle
-        case resolving
-        case ready
-        case unavailable(String)
-    }
+    @Published var currentVideoId: String?
+    @Published var state: VideoPlaybackState = .idle
+    @Published var transitionStatus: VideoTransitionStatus = .idle
+    @Published var transitionProgress: Double = 0
+    @Published var availableQualities: [VideoQuality] = []
+    @Published var selectedQuality: VideoQuality = .auto
+    @Published var isPictureVisible = false
 
-    @Published private(set) var state: State = .idle
-    @Published private(set) var currentVideoId: String?
-    @Published private(set) var player: AVPlayer?
-    @Published private(set) var layer: AVPlayerLayer?
-    @Published private(set) var incomingVideoId: String?
-    @Published private(set) var incomingLayer: AVPlayerLayer?
-    @Published private(set) var transitionProgress: Double = 0
-    var onIncomingVideoFailed: ((String, Error?) -> Void)?
+    var onIncomingVideoFailed: ((String, Error) -> Void)?
 
-    private let resolver: any VideoStreamResolving
-    private var resolveTask: Task<Void, Never>?
-    private var incomingResolveTask: Task<Void, Never>?
-    private var preheatTask: Task<Void, Never>?
-    private var preheatVideoId: String?
+    private var player: AVPlayer?
+    private var layer: AVPlayerLayer?
     private var statusObserver: NSKeyValueObservation?
-    private var incomingStatusObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
-    private var incomingEndObserver: NSObjectProtocol?
-    private var isSeeking = false
-    private var incomingIsSeeking = false
-    private var lastSyncedPosition: TimeInterval = 0
+    private var incomingPlayer: AVPlayer?
+    private var incomingLayer: AVPlayerLayer?
+    private var incomingResolveTask: Task<Void, Never>?
+    private var incomingVideoId: String?
     private var incomingCue: TimeInterval = 0
     private var incomingIsPlaying = false
-    private var failedVideoId: String?
+    private var incomingIsSeeking = false
     private var incomingFailedVideoId: String?
+    private var preheatTask: Task<Void, Never>?
+    private var preheatVideoId: String?
+    private var resolver: VideoStreamResolving
+    private var lastSyncedPosition: TimeInterval = 0
 
-    init(resolver: any VideoStreamResolving) {
+    init(resolver: VideoStreamResolving) {
         self.resolver = resolver
         super.init()
     }
 
-    deinit {
-        resolveTask?.cancel()
-        incomingResolveTask?.cancel()
-        statusObserver?.invalidate()
-        incomingStatusObserver?.invalidate()
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        if let incomingEndObserver { NotificationCenter.default.removeObserver(incomingEndObserver) }
+    func attach(to layer: AVPlayerLayer) {
+        self.layer = layer
+        layer.player = player
     }
 
-    func stop() {
-        resolveTask?.cancel()
-        resolveTask = nil
-        cancelPreheat()
-        detachPlayer()
-        currentVideoId = nil
-        failedVideoId = nil
-        state = .idle
-        lastSyncedPosition = 0
+    func detach() {
+        layer?.player = nil
+        layer = nil
     }
 
-    /// Resolves an upcoming video without attaching a player or changing the visible state.
-    /// The resolver's own cache and in-flight coalescing make a later playback request cheap.
-    func preheat(videoId: String) {
-        guard preheatVideoId != videoId else { return }
-        cancelPreheat()
-        preheatVideoId = videoId
-        preheatTask = Task { [weak self] in
+    func play(song: Song, position: TimeInterval = 0, isPlaying: Bool = true) {
+        cancelIncoming()
+        currentVideoId = song.videoId
+        state = .resolving
+        lastSyncedPosition = position
+        let videoId = song.videoId
+        let quality = selectedQuality
+        incomingResolveTask = Task { [weak self] in
             do {
-                _ = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080)
-                guard !Task.isCancelled else { return }
-                self?.preheatTask = nil
-                self?.preheatVideoId = nil
-            } catch is CancellationError {
-                // Replaced by a newer upcoming track or playback stopped.
+                let stream = try await self?.resolver.resolveVideoStream(videoId, maxHeight: quality.maxHeight ?? 1080)
+                guard !Task.isCancelled, let self, self.currentVideoId == videoId else { return }
+                await MainActor.run {
+                    self.attach(stream: stream, position: position, isPlaying: isPlaying)
+                }
             } catch {
-                guard !Task.isCancelled else { return }
-                self?.preheatTask = nil
-                self?.preheatVideoId = nil
+                guard !Task.isCancelled, let self, self.currentVideoId == videoId else { return }
+                self.state = .unavailable(error.localizedDescription)
+                self.currentVideoId = nil
             }
         }
     }
 
-    func cancelPreheat() {
-        preheatTask?.cancel()
-        preheatTask = nil
-        preheatVideoId = nil
+    func attach(stream: ResolvedVideoStream, position: TimeInterval, isPlaying: Bool) {
+        let item = AVPlayerItem(url: stream.url)
+        let player = AVPlayer(playerItem: item)
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        if isPlaying { player.play() }
+        self.player = player
+        layer?.player = player
+        state = .ready
+        isPictureVisible = true
+        observe(player: player)
     }
 
-    func prepareTransition(incoming: PlayableItem, cue: TimeInterval, isPlaying: Bool) {
+    func pause() { player?.pause() }
+    func resume() { player?.play() }
+    func seek(to time: TimeInterval) {
+        player?.seek(to: CMTime(seconds: time, preferredTimescale: 600))
+        lastSyncedPosition = time
+    }
+
+    func selectQuality(_ quality: VideoQuality) {
+        selectedQuality = quality
+        guard let videoId = currentVideoId else { return }
+        play(song: Song(videoId: videoId, title: "", artist: ""), position: lastSyncedPosition, isPlaying: player?.timeControlStatus == .playing)
+    }
+
+    func preheat(videoId: String) {
+        guard preheatVideoId != videoId else { return }
+        preheatVideoId = videoId
+        preheatTask?.cancel()
+        preheatTask = Task { [weak self] in
+            _ = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080)
+        }
+    }
+
+    func startTransition(to song: Song, position: TimeInterval, isPlaying: Bool) {
         guard let videoId = incoming.song?.videoId, !videoId.isEmpty else { return }
         guard incomingVideoId != videoId else {
-            incomingCue = cue
-            incomingIsPlaying = isPlaying
+            transitionStatus = .ready
             return
         }
         cancelIncoming()
         incomingVideoId = videoId
-        incomingCue = cue
+        incomingCue = position
         incomingIsPlaying = isPlaying
-        incomingFailedVideoId = nil
+        transitionStatus = .resolving
+        transitionProgress = 0
         incomingResolveTask = Task { [weak self] in
             do {
-                let stream = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080)
+                guard let stream = try await self?.resolver.resolveVideoStream(videoId, maxHeight: 1080) else { return }
                 guard !Task.isCancelled, let self, self.incomingVideoId == videoId else { return }
                 await MainActor.run {
                     self.attachIncoming(stream: stream, position: cue, isPlaying: isPlaying)
@@ -119,42 +125,18 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
             } catch {
                 guard !Task.isCancelled, let self, self.incomingVideoId == videoId else { return }
                 self.incomingFailedVideoId = videoId
-                self.cancelIncoming()
+                self.transitionStatus = .failed
                 self.onIncomingVideoFailed?(videoId, error)
             }
         }
     }
 
-    func startTransition(incoming: PlayableItem, cue: TimeInterval, isPlaying: Bool) {
-        guard let videoId = incoming.song?.videoId, incomingVideoId == videoId else { return }
-        let targetCue = max(0, cue)
-        let shouldSeek = abs(targetCue - incomingCue) > 0.05
-        incomingCue = targetCue
-        incomingIsPlaying = isPlaying
-        guard let incomingPlayer = incomingLayer?.player else { return }
-        let start = {
-            if isPlaying { incomingPlayer.play() }
-        }
-        guard shouldSeek else {
-            start()
-            return
-        }
-        incomingPlayer.seek(to: CMTime(seconds: targetCue, preferredTimescale: 600)) { finished in
-            guard finished else { return }
-            start()
-        }
-    }
-
-    func updateTransitionProgress(_ progress: Double) {
-        guard incomingVideoId != nil else { return }
-        transitionProgress = min(max(progress, 0), 1)
-    }
-
     func finishTransition(song: Song, position: TimeInterval, isPlaying: Bool) {
-        guard let videoId = song.videoId, !videoId.isEmpty, incomingVideoId == videoId else {
+        guard !song.videoId.isEmpty, incomingVideoId == song.videoId else {
             cancelTransition()
             return
         }
+        let videoId = song.videoId
         let incomingPlayer = incomingLayer?.player
         let incoming = incomingLayer
         cancelIncoming(removeLayer: false)
@@ -178,23 +160,6 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
     }
 
     func cancelTransition() {
-        cancelIncoming()
-        transitionProgress = 0
-    }
-
-    func play(song: Song, position: TimeInterval, isPlaying: Bool) {
-        guard song.isVideo else {
-            stop()
-            return
-        }
-        guard currentVideoId != song.videoId else {
-            sync(position: position, isPlaying: isPlaying)
-            return
-        }
-        // Checkpoints and transport callbacks can arrive repeatedly for the same failed row.
-        // Keep the failure sticky until a real track/version change or an explicit retry.
-        guard failedVideoId != song.videoId else { return }
-
         cancelPreheat()
         resolveTask?.cancel()
         detachPlayer()
@@ -219,143 +184,54 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
         }
     }
 
-    func sync(position: TimeInterval, isPlaying: Bool) {
-        guard let player, currentVideoId != nil else { return }
-        lastSyncedPosition = position
-
-        if isPlaying, player.timeControlStatus != .playing {
-            player.play()
-        } else if !isPlaying, player.timeControlStatus == .playing {
-            player.pause()
-        }
-
-        // Avoid repeated seeks while the engine is reporting a position that has not caught up yet.
-        guard !isSeeking else { return }
-        let current = CMTimeGetSeconds(player.currentTime())
-        guard abs(current - position) > 0.35 else { return }
-        seek(to: position)
-    }
-
-    func seek(to position: TimeInterval) {
-        guard let player else { return }
-        isSeeking = true
-        let time = CMTime(seconds: max(0, position), preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in
-                self?.isSeeking = false
-            }
-        }
-        lastSyncedPosition = position
-    }
-
-    private func attach(stream: ResolvedVideoStream, position: TimeInterval, isPlaying: Bool) {
-        let headers = stream.mediaHeaders
-        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: item)
-        player.automaticallyWaitsToMinimizeStalling = true
-        player.actionAtItemEnd = AVPlayer.ActionAtItemEnd.pause
-        self.player = player
-        let layer = AVPlayerLayer(player: player)
-        layer.videoGravity = AVLayerVideoGravity.resizeAspectFill
-        layer.backgroundColor = UIColor.black.cgColor
-        self.layer = layer
-
-        statusObserver = item.observe(\AVPlayerItem.status, options: [.new]) { [weak self] item, _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if item.status == .failed {
-                    self.failedVideoId = self.currentVideoId
-                    self.state = .unavailable(item.error?.localizedDescription ?? "Video unavailable")
-                    self.currentVideoId = nil
-                } else if item.status == .readyToPlay {
-                    self.failedVideoId = nil
-                    self.state = .ready
-                }
-            }
-        }
-
-        endObserver = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.player?.pause()
-            }
-        }
-
-        let time = CMTime(seconds: max(0, position), preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.isSeeking = false
-                if isPlaying { player.play() }
-            }
-        }
-        // The layer exists before the item is ready, but the picture is not safe to show yet.
-        // Keep resolving until the status observer reports readyToPlay; a later failure still
-        // moves to unavailable and leaves audio playback untouched.
-        state = .resolving
-    }
-
     private func attachIncoming(stream: ResolvedVideoStream, position: TimeInterval, isPlaying: Bool) {
-        guard let videoId = incomingVideoId else { return }
-        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.mediaHeaders])
-        let item = AVPlayerItem(asset: asset)
-        let incomingPlayer = AVPlayer(playerItem: item)
-        incomingPlayer.automaticallyWaitsToMinimizeStalling = true
-        incomingPlayer.actionAtItemEnd = AVPlayer.ActionAtItemEnd.pause
-        let incomingLayer = AVPlayerLayer(player: incomingPlayer)
-        incomingLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
-        incomingLayer.backgroundColor = UIColor.black.cgColor
-        self.incomingLayer = incomingLayer
+        let item = AVPlayerItem(url: stream.url)
+        let player = AVPlayer(playerItem: item)
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+        if isPlaying { player.play() }
+        incomingPlayer = player
+        incomingLayer = AVPlayerLayer(player: player)
+        transitionStatus = .ready
+    }
 
-        incomingStatusObserver = item.observe(\AVPlayerItem.status, options: [.new]) { [weak self] item, _ in
+    private func observe(player: AVPlayer) {
+        statusObserver?.invalidate()
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        statusObserver = player.observe(\.status) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                if item.status == .failed {
-                    self.incomingFailedVideoId = videoId
-                    let error = item.error
-                    self.cancelIncoming()
-                    self.onIncomingVideoFailed?(videoId, error)
-                }
+                if player.status == .readyToPlay { self.state = .ready }
             }
         }
-        incomingEndObserver = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification,
-            object: item,
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: player.currentItem,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.incomingLayer?.player?.pause()
-            }
-        }
-
-        let time = CMTime(seconds: max(0, position), preferredTimescale: 600)
-        incomingPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-            Task { @MainActor in
-                guard finished, let self, self.incomingVideoId == videoId else { return }
-                self.incomingIsSeeking = false
-                if self.incomingIsPlaying { incomingPlayer.play() }
-            }
+            Task { @MainActor in self?.handleEnded() }
         }
     }
 
-    private func cancelIncoming(removeLayer: Bool = true) {
+    private func handleEnded() {
+        state = .ended
+    }
+
+    private func cancelIncoming() {
         incomingResolveTask?.cancel()
         incomingResolveTask = nil
-        incomingStatusObserver?.invalidate()
-        incomingStatusObserver = nil
-        if let incomingEndObserver { NotificationCenter.default.removeObserver(incomingEndObserver) }
-        incomingEndObserver = nil
-        incomingLayer?.player?.pause()
-        if removeLayer { incomingLayer = nil }
+        incomingPlayer?.pause()
+        incomingPlayer = nil
+        incomingLayer = nil
         incomingVideoId = nil
-        incomingCue = 0
-        incomingIsPlaying = false
-        incomingIsSeeking = false
         incomingFailedVideoId = nil
+        transitionStatus = .idle
+        transitionProgress = 0
+    }
+
+    private func cancelPreheat() {
+        preheatTask?.cancel()
+        preheatTask = nil
+        preheatVideoId = nil
     }
 
     private func detachPlayer() {
@@ -370,14 +246,12 @@ final class VideoPlaybackCoordinator: NSObject, ObservableObject {
     }
 }
 
-/// The video-only resolver surface used by the picture layer.
 public protocol VideoStreamResolving: Sendable {
     func resolveVideoStream(_ videoId: String, maxHeight: Int) async throws -> ResolvedVideoStream
 }
 
 extension StreamResolver: VideoStreamResolving {}
 
-/// Tests and call sites that do not configure the picture layer fail closed without network work.
 struct NullVideoStreamResolver: VideoStreamResolving {
     func resolveVideoStream(_ videoId: String, maxHeight: Int) async throws -> ResolvedVideoStream {
         throw URLError(.unsupportedURL)
