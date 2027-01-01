@@ -25,7 +25,7 @@ protocol TransitionDeck: AnyObject {
 /// A visual transition that follows the audio blend. The app can prepare a second video surface
 /// without the playback engine knowing about AVPlayer or video URLs.
 @MainActor
-protocol VideoTransitionHandling: AnyObject {
+public protocol VideoTransitionHandling: AnyObject {
     func videoTransitionDidBegin(outgoing: PlayableItem, incoming: PlayableItem, cue: TimeInterval)
     func videoTransitionDidStart(incoming: PlayableItem, cue: TimeInterval)
     func videoTransitionDidProgress(_ progress: Double, incoming: PlayableItem)
