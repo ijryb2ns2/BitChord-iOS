@@ -1,2 +1,2 @@
-extension A {
+extension AudioPlayerEngine: CrossfadeHost {
 }
