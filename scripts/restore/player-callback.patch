@@ -30,3 +30,6 @@ index 2c7e868..125ab89 100644
      // MARK: - What the UI reads
  
      var queueState: PlaybackQueueState { queue.state }
+     var currentSong: Song? { queue.currentSong }
+     var currentIndex: Int { queue.state.currentIndex }
+     var songs: [Song] { queue.state.songs }
