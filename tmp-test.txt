@@ -5,4 +5,10 @@ extension AudioPlayerEngine: CrossfadeHost {
         guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
         return entry.item
     }
+    var transitionUpcomingItem: PlayableItem? { upcomingItem }
+    var transitionCurrentEnd: TimeInterval? { active.current?.effectiveEnd }
+    var transitionUpcomingDuration: TimeInterval? {
+        if let queued = active.queued, queued.item.id == upcomingItem?.id, let length = queued.duration { return length }
+        return upcomingItem?.duration
+    }
 }
