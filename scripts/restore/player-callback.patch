@@ -2,7 +2,10 @@ diff --git a/App/BitChord/Services/PlayerController.swift b/App/BitChord/Service
 index 2c7e868..f45b582 100644
 --- a/App/BitChord/Services/PlayerController.swift
 +++ b/App/BitChord/Services/PlayerController.swift
-@@ -212,11 +212,13 @@ final class PlayerController {
+@@ -209,17 +209,19 @@ final class PlayerController {
+             self.engine.audioProcessingDidChange()
+         }
+         bindSettings()
          bindQueue()
          bindMusicOnlyConversion()
          engine.videoTransitionHandler = self
@@ -20,3 +23,7 @@ index 2c7e868..f45b582 100644
 +            }
          }
      }
+ 
+     // MARK: - What the UI reads
+ 
+     var queueState: PlaybackQueueState { queue.state }
