@@ -1,1 +1,208 @@
-PLACEHOLDER
+import AudioCache
+import AudioDSP
+import BitChordCore
+import Foundation
+import Observation
+import Playback
+import PlaybackPolicy
+import PlaybackQueue
+
+// Ports playback/PlayerConnection.kt (the UI's view of the player) and the controller glue
+// PlaybackService.kt and MainActivity.kt spread between them: the queue model (PlaybackQueue)
+// drives the engine (Playback), the engine reports back, and everything the UI shows about
+// playback is read from here.
+
+/// Where the player is, for the mini player's spinner and the audio pipeline readout.
+enum PipelineStatus: Hashable {
+    /// Nothing loaded.
+    case idle
+    /// Waiting for a stream URL (the source race, YouTube's client walk).
+    case resolving
+    /// Stream in hand, waiting on bytes.
+    case buffering
+    case playing
+    case paused
+    /// The queue ran out; play starts the last track over.
+    case ended
+    /// The current track could not be played.
+    case failed(String)
+}
+
+/// A one-line confirmation or refusal after a queue action (Android's QueueActionNotice).
+struct QueueNotice: Identifiable, Hashable {
+    let id = UUID()
+    var message: String
+    var symbol: String?
+}
+
+/// Told about playback as it happens: scrobbling, Discord, Replay, YouTube history, the widget.
+@MainActor
+protocol PlaybackEventObserver: AnyObject {
+    /// `song` became the current track. `previous` finished (`listened`) or was skipped.
+    func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64)
+    /// `song` became the current track by a version swap of the row already playing: the listen
+    /// carries on, so nothing may book it as a new play. A listener that shows what the queue now
+    /// holds (the widget, the offline backup) refreshes from this.
+    func playback(didSwapTo song: Song)
+    func playback(didChangePlaying isPlaying: Bool, song: Song, positionMs: Int64, durationMs: Int64)
+    /// Every checkpoint while playing (about every five seconds) and on pause/seek.
+    func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool)
+    /// Playback stopped with nothing current (the queue was cleared).
+    func playbackDidStop()
+    /// The current track's like status changed.
+    func playback(didChangeLike status: LikeStatus, song: Song)
+}
+
+extension PlaybackEventObserver {
+    func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64) {}
+    func playback(didSwapTo song: Song) {}
+    func playback(didChangePlaying isPlaying: Bool, song: Song, positionMs: Int64, durationMs: Int64) {}
+    func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool) {}
+    func playbackDidStop() {}
+    func playback(didChangeLike status: LikeStatus, song: Song) {}
+}
+
+/// The app's one player API.
+///
+/// Binds ``PlaybackQueueController`` (what plays, in which order) to ``AudioPlayerEngine`` (how
+/// it sounds): a queue change loads the named entry into the engine; the engine asks the queue
+/// what follows for its gapless preload and crossfade, and reports when it moved on by itself so
+/// the queue follows. Streams are resolved lazily through ``PlaybackSourceFactory`` under the
+/// per-network ceiling and served through the audio cache; the DSP chain sits in the engine's tap.
+@MainActor
+@Observable
+final class PlayerController {
+    // MARK: Collaborators
+
+    @ObservationIgnored let engine: AudioPlayerEngine
+    @ObservationIgnored let queue: PlaybackQueueController
+    @ObservationIgnored let settings: AppSettings
+    @ObservationIgnored let sources: PlaybackSourceFactory
+    @ObservationIgnored let video: VideoPlaybackCoordinator
+    @ObservationIgnored let likeState: LikeState
+    @ObservationIgnored let processors: [AudioDSPProcessor]
+    /// Sends a rating to YouTube Music; nil keeps likes on the device (signed out, tests).
+    @ObservationIgnored var rate: (@Sendable (String, LikeStatus) async throws -> Void)?
+    /// Finds the song ↔ music video counterpart of a track (InnerTube's resolveAudio/resolveVideo).
+    /// Cancellation is propagated so a lookup for a row the listener left stops its network work.
+    @ObservationIgnored var versionFinder: (@MainActor (Song) async throws -> Song?)?
+    /// Measures the offset between two versions (Automix's VersionAudioAligner), in ms.
+    @ObservationIgnored var versionAligner: (@MainActor (Song, Song) async -> Int64?)?
+    /// Whether a Listen Together party member put the current track on, for "Played by".
+    @ObservationIgnored var playedBy: (@MainActor (Song) -> String?)?
+    /// The second look for a better copy of a track that started below what was asked for
+    /// (PlaybackPolicy's QualityUpgrade). Nil: no upgrades (tests that don't ask for them).
+    @ObservationIgnored var qualityUpgrades: QualityUpgradeController? {
+        didSet { qualityUpgrades?.player = self }
+    }
+    /// Automix's planner, for its analysis readout (``automixPair``).
+    @ObservationIgnored weak var automix: AutomixTransitionPlanner?
+    /// Listen Together's say over play and pause (``ListenTogetherSession``): true means the party
+    /// handled the press (a locked listener's own pause, or a play held for the party's start).
+    @ObservationIgnored var partyTransport: (@MainActor (_ playing: Bool) async -> Bool)?
+    /// Tells Listen Together the listener moved the playhead, so the party follows.
+    @ObservationIgnored var partySeekIntent: (@MainActor () -> Void)?
+    @ObservationIgnored private var observers: [ObjectIdentifier: PlaybackEventObserver] = [:]
+    @ObservationIgnored private var trackers: [ChangeTracker] = []
+
+    // MARK: Observable state
+
+    /// The resolved stream behind the current track: its source and declared format (stats for
+    /// nerds), loudness. Nil until the stream resolves, and for files on the device.
+    private(set) var currentStream: ResolvedStream?
+    /// The latest queue action's notice, for the toast above the mini player.
+    var notice: QueueNotice?
+    /// A version swap (song ↔ video, revert, upgrade) is under way.
+    private(set) var isSwappingVersion = false
+    /// How far the last song ↔ music video switch got lining the two cuts up (fetching,
+    /// measuring, aligned with its offset, failed), for stats for nerds. Scoped to its pair: a
+    /// view should ignore a status whose ids don't name the playing track.
+    var versionAlignment: VersionAlignmentStatus?
+    /// In a Listen Together party: transitions stay off (every device must change track at the
+    /// same moment) and Automix measures nothing.
+    var isInParty = false {
+        didSet {
+            if isInParty { karaoke?.stop() }
+            updateTransitionSuspension()
+        }
+    }
+    /// The active stem-separation session, if one is running.
+    var karaoke: KaraokePlayback?
+    /// Device/thermal/memory checks for the SCNet model.
+    let karaokeSafety = KaraokeSafety()
+    /// In-flight model release after a Karaoke session stops.
+    var karaokeRelease: Task<Void, Never>?
+
+    /// Set while the queue follows a move the engine already made, so the queue's report of it
+    /// isn't loaded into the engine a second time.
+    @ObservationIgnored private var followingEngine = false
+    @ObservationIgnored private var lastStartedSong: Song?
+    /// The row whose other cut a version swap is loading (Android's `swappingMediaId`): when that
+    /// row starts, the listen it carries on must not be booked as a new play. Consumed by the next
+    /// start, whatever it is, so a swap whose load failed can never swallow the track after it.
+    @ObservationIgnored private var swappedRow: (queueEntryId: String?, videoId: String)?
+    /// The last checkpointed position of each item, in ms. The engine resets its own `position`
+    /// before announcing a track it had to open itself (nothing preloaded, or a skip), so the
+    /// track that just ended is read from here.
+    @ObservationIgnored private var lastCheckpointMs: [String: Int64] = [:]
+    /// The item whose first checkpoint is still to come: the engine takes it before it has moved
+    /// its position onto the new item, so on a preloaded advance it carries the track before's end.
+    @ObservationIgnored private var awaitingFirstCheckpoint: String?
+    @ObservationIgnored private var lastReportedPlaying = false
+    @ObservationIgnored private var reopenCount = 0
+    @ObservationIgnored private var holdingTransitionsForSwap = false
+    /// A video the listener deliberately switched back to from its audio version: the music-only
+    /// preference must leave it alone until the playing song changes (Android's `keepVideoId`).
+    @ObservationIgnored private var keepVideoId: String?
+    /// The last cache read-ahead update this player asked for. Cache updates are chained through
+    /// this so a stop's cancellation can never overtake the plan a queue set right after it.
+    @ObservationIgnored private var readAheadJob: Task<Void, Never>?
+    /// How long after a track starts the partial add-on copies behind it are dropped (Android's
+    /// `FOREIGN_CACHE_PURGE_DELAY_MS`): long enough for a crossfade to be done with the outgoing
+    /// track, and for a run of skips to come to rest.
+    @ObservationIgnored var addonCachePurgeDelay: Duration = .seconds(30)
+    @ObservationIgnored private var addonCachePurge: Task<Void, Never>?
+    /// Streams that resolved for a queue row *before* it became the current track, keyed by engine
+    /// item id. The engine preloads the next item for a gapless or crossfaded advance, so its stream
+    /// resolves while the previous song still plays; holding it here lets ``trackStarted(_:reason:)``
+    /// apply it the moment the row is reached, exactly as a live resolution would. Bounded to a
+    /// handful, and pruned to the rows still queued.
+    @ObservationIgnored private var heldStreams: [String: ResolvedStream] = [:]
+    /// The order ids were first held in, so the bound drops the oldest first.
+    @ObservationIgnored private var heldStreamOrder: [String] = []
+    /// Where the engine's last failure left the playhead, by engine item id: a fallback to YouTube
+    /// picks up there.
+    @ObservationIgnored private var failedAt: (itemID: String, position: TimeInterval)?
+    /// How many resolved-but-not-yet-current streams to keep. Two decks preload at most a couple of
+    /// items; a handful covers a rapid skip through the queue.
+    private static let heldStreamLimit = 8
+
+    init(
+        engine: AudioPlayerEngine,
+        queue: PlaybackQueueController,
+        settings: AppSettings,
+        sources: PlaybackSourceFactory,
+        video: VideoPlaybackCoordinator? = nil,
+        likeState: LikeState,
+        processors: [AudioDSPProcessor] = []
+    ) {
+        self.engine = engine
+        self.queue = queue
+        self.settings = settings
+        self.sources = sources
+        self.video = video ?? VideoPlaybackCoordinator(resolver: NullVideoStreamResolver())
+        self.likeState = likeState
+        self.processors = processors
+        queue.queueLabel = L10n.queue
+        queue.onCurrentItemChange = { [weak self] change in self?.queueDidChangeItem(change) }
+        engine.delegate = self
+        engine.sourceRecovery = { [weak self, sources] item, reason in
+            if let self, await self.fellBackToYouTube(item, reason: reason) { return nil }
+            return await sources.recoveredSource(for: item, reason: reason)
+        }
+        sources.onResolved = { [weak self] itemID, stream in self?.streamResolved(itemID: itemID, stream: stream) }
+        sources.onOpenedFromDisk = { [weak self] itemID in self?.openedFromDisk(itemID: itemID) }
+        sources.onLoudness = { [weak self] videoId in
+            guard let self else { return }
+            for processor in self.processors { processor.loudnessArrived(forTrack: videoId) }
+            // A lossless copy that began with no figure play
