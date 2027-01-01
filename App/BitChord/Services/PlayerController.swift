@@ -238,21 +238,80 @@ final class PlayerController {
     /// The decoder's length once known, else the catalogue's; 0 when unknown.
     var duration: TimeInterval {
         if engine.duration > 0 { return engine.duration }
-        if let currentSong { return Double(currentSong.durationMs) / 1000 }
-        return 0
+        return TimeInterval(currentSong?.durationMillis ?? 0) / 1_000
     }
-    var volume: Float {
-        get { engine.volume }
-        set { engine.setVolume(newValue) }
+    /// How long the copy playing is, for the lyrics to be matched against: its source's catalogue
+    /// figure when it states one, since a decoder can be a second or more off it; else
+    /// ``duration``. Nil while a copy is opening and not yet known.
+    var copyDuration: TimeInterval? {
+        if let seconds = currentStream?.durationSeconds, seconds > 0 { return TimeInterval(seconds) }
+        return currentStream == nil && !isLocalItem ? nil : duration
     }
-    var repeatMode: RepeatMode { queue.repeatMode }
-    var shuffleEnabled: Bool { queue.shuffleEnabled }
+    var shuffleEnabled: Bool { queue.state.shuffleEnabled }
+    var repeatMode: RepeatMode { queue.state.repeatMode }
+    var isAutoplayEnabled: Bool { queue.isAutoplayEnabled }
+    /// A Listen Together host holds the controls.
+    var controlsLocked: Bool { queue.controlsLocked }
+    var sections: QueueSections { QueueSections(queue: queue.state.songs, currentIndex: queue.state.currentIndex, showHistory: settings.showQueueHistory) }
+
+    /// The caption above the artwork: "Played by …", "Playing … Radio", "Playing from …".
+    var playingFrom: PlaybackOrigin? {
+        guard let song = currentSong else { return nil }
+        return PlaybackOrigin.of(song, playedBy: playedBy?(song), queueLabel: queue.queueLabel)
+    }
+
+    /// Where tapping "Playing from" goes back to.
+    var playingFromSource: QueueSource? { queue.playingFrom }
+
+    /// The source's own claim about the stream (codec, bitrate, sample rate).
+    var streamFormat: StreamFormat? { currentStream?.format }
+    /// Who supplied the copy playing when nothing resolved for it: YouTube, for its own copy whole
+    /// off the disk. A source's copy on disk doesn't record which source it came from.
+    var sourceOnDisk: String? {
+        guard let song = currentSong, sources.playingFromCache(for: song.videoId),
+              sources.playingCacheKey(for: song.videoId) == .youtube(videoId: song.videoId) else { return nil }
+        return "YouTube"
+    }
+    /// What the decoder and access log measured (stats for nerds).
+    var stats: PlaybackStats? { engine.stats }
+    /// How the audio reaches the output: through the DSP tap, bit-transparent, or passed through
+    /// for spatial rendering.
+    var signalPath: PlaybackSignalPath? { engine.signalPath }
+    var sleepTimer: SleepTimerState? { engine.sleepTimer }
+    var speed: Float { engine.rate }
+    var isTransitioning: Bool { engine.isTransitioning }
+    /// Karaoke is only available while the current source is routed through the DSP tap.
+    var isPureAudioProcessingBypassed: Bool {
+        signalPath != .processed && signalPath != .bitTransparent
+    }
+    /// Where Automix's analysis of the playing pair stands (analysing / analysed / failed…) and
+    /// what the planner decided, for stats for nerds. Nil until Automix is first asked.
+    var automixPair: AutomixPairStatus? {
+        guard let pair = automix?.pairStatus, pair.currentId == currentSong?.videoId else { return nil }
+        return pair
+    }
+    /// The Automix window on the scrubber (fractions of the track), once both sides are measured.
+    var transitionWindow: TransitionWindow? { engine.transitionWindow }
+    /// The playing track's quality upgrade, for the Now Playing badge ("Upgrading quality"). Nil
+    /// when nothing is being or was upgraded for it.
+    var qualityUpgrade: QualityUpgradeStatus? {
+        guard let status = qualityUpgrades?.status, status.videoId == currentSong?.videoId else { return nil }
+        return status
+    }
+    var isSmartMixInProgress: Bool { engine.isSmartMixInProgress }
+    var videoAutomixStatus: VideoAutomixStatus { videoTransitionStatus }
+
     var pipelineStatus: PipelineStatus {
-        if engine.isBuffering { return .buffering }
-        if engine.isPlaying { return .playing }
-        if engine.playWhenReady { return .resolving }
-        return .paused
+        guard currentSong != nil, engine.currentItem != nil else { return .idle }
+        if let error = engine.lastError, !engine.isPlaying, engine.lastError?.itemID == engine.currentItem?.id {
+            return .failed(error.message)
+        }
+        if engine.isBuffering || engine.playWhenReady {
+            return engine.isPlaying ? .buffering : .resolving
+        }
+        return engine.isPlaying ? .playing : .paused
     }
+
     var isMusicOnly: Bool {
         get { settings.preferMusicOnly }
         set { settings.preferMusicOnly = newValue }
@@ -272,7 +331,6 @@ final class PlayerController {
     var versionSwitchingSongId: String? { swappingSongID }
     var swapProgress: Double { swapProgressValue }
     var versionSwapError: String? { versionSwapErrorMessage }
-    var controlsLocked: Bool { partyTransport != nil && isInParty }
     var currentItem: PlayableItem? { queue.currentItem }
     var queueItems: [PlayableItem] { queue.items }
     var queueSource: QueueSource { queue.source }
@@ -280,6 +338,7 @@ final class PlayerController {
     var canSkipNext: Bool { queue.canSkipNext }
     var canSkipPrevious: Bool { queue.canSkipPrevious }
     var hasActiveQueue: Bool { !queue.items.isEmpty }
+    var isLocalItem: Bool { currentItem?.isLocal == true }
 
     // MARK: - Playback actions
 
@@ -297,28 +356,48 @@ final class PlayerController {
     }
 
     func play() {
-        if queue.currentItem == nil, let first = queue.items.first {
-            queue.playIndex(0)
+        guard queue.currentItem != nil else {
+            if let first = queue.items.first { queue.playIndex(0) }
+            return
+        }
+        if queue.controlsLocked {
+            Task { await requestPartyTransport(playing: true) }
             return
         }
         engine.play()
     }
 
     func pause() {
+        guard queue.currentItem != nil else { return }
+        if queue.controlsLocked {
+            Task { await requestPartyTransport(playing: false) }
+            return
+        }
         engine.pause()
     }
 
     func togglePlayPause() {
-        Task { await toggleTransport() }
+        if queue.controlsLocked {
+            Task { await requestPartyTransport(playing: !engine.isPlaying) }
+            return
+        }
+        engine.togglePlayPause()
+    }
+
+    private func requestPartyTransport(playing: Bool) async {
+        if await partyTransport?(playing) == true { return }
+        if playing { engine.play() } else { engine.pause() }
     }
 
     func seek(to seconds: TimeInterval) {
+        guard let current = currentItem else { return }
         let target = max(0, min(seconds, duration > 0 ? duration : seconds))
-        engine.seek(to: target)
-        if let song = currentSong {
-            syncVideo(for: song, position: target, isPlaying: engine.isPlaying)
+        if queue.controlsLocked {
+            partySeekIntent?()
         }
+        engine.seek(to: target)
         queue.seekCurrent(to: target)
+        syncVideo(for: current.song, position: target, isPlaying: engine.isPlaying)
     }
 
     func skipForward(_ seconds: TimeInterval = 15) {
@@ -384,6 +463,10 @@ final class PlayerController {
     func setVolume(_ value: Float) {
         engine.setVolume(max(0, min(1, value)))
         settings.volume = engine.volume
+    }
+
+    func setSpeed(_ speed: Float) {
+        engine.setRate(speed)
     }
 
     func toggleLyrics() {
@@ -455,6 +538,7 @@ final class PlayerController {
                 guard !Task.isCancelled else { return }
                 let swapped = PlayableItem(song: candidate, source: current.source)
                 queue.replaceCurrent(with: swapped)
+                swappedRow = (queueEntryId: swapped.id, videoId: candidate.videoId)
                 notifyObservers { $0.playback(didSwapTo: candidate) }
                 self.isSwappingVersion = false
                 self.swappingSongID = nil
@@ -469,9 +553,27 @@ final class PlayerController {
         }
     }
 
+    /// Find the other cut of the playing track and switch to it. The lookup is cancelled when the
+    /// listener leaves, and the result is ignored once a newer swap or a track change wins.
+    func switchVersion() {
+        guard let song = currentSong else { return }
+        let requestedID = song.id
+        Task { [weak self] in
+            guard let self else { return }
+            guard let candidate = try await versionFinder?(song) else {
+                await MainActor.run { self.versionSwapErrorMessage = L10n.noAlternativeVersion }
+                return
+            }
+            guard !Task.isCancelled,
+                  self.currentSong?.id == requestedID,
+                  candidate.id != requestedID else { return }
+            self.swapCurrentVersion(to: candidate)
+        }
+    }
+
     // MARK: - Video transitions
 
-    var videoTransitionStatus: VideoTransitionStatus = .idle
+    var videoTransitionStatus: VideoAutomixStatus = .idle
     var failedVideoTransitionID: String?
     private var videoFailureDismissTask: Task<Void, Never>?
     private var transitionRafTask: Task<Void, Never>?
@@ -548,6 +650,12 @@ final class PlayerController {
             guard outgoing.song?.isVideo == true, outgoing.song?.videoId.isEmpty == false else { return false }
         }
         return true
+    }
+
+    private func updateTransitionSuspension() {
+        if isInParty || holdingTransitionsForSwap || settings.preferMusicOnly {
+            cancelVideoTransition()
+        }
     }
 
     // MARK: - Queue wiring
