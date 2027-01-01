@@ -1,43 +1,28 @@
-func retire(_ deck: TransitionDeck) {
-    guard let deck = deck as? PlaybackDeck else { return }
-    if deck === standby { armTask?.cancel() }
-    deck.retire(rate: rate)
-}
+import AVFoundation
+import BitChordCore
 
-func setRate(_ rate: Float, on deck: TransitionDeck) {
-    (deck as? PlaybackDeck)?.rate = rate
-}
+extension AudioPlayerEngine: CrossfadeHost {
+    var activeTransitionDeck: TransitionDeck { active }
+    var standbyTransitionDeck: TransitionDeck { standby }
 
-func finishSleepFade(on deck: TransitionDeck) {
-    deck.playWhenReady = false
-    deck.volume = 1
-    if (deck as? PlaybackDeck) === active {
-        setPlayWhenReady(false)
-        updatePlayingState()
-        publishNowPlaying()
-        checkpoint()
+    /// The current item, once its entry is on the session deck.
+    var transitionCurrentItem: PlayableItem? {
+        guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
+        return entry.item
     }
-    cancelSleepTimer()
-}
 
-func transitionStateChanged(isTransitioning: Bool) {
-    self.isTransitioning = isTransitioning
-    // A speed change that arrived mid-transition lands now.
-    if !isTransitioning {
-        active.rate = rate
-        standby.rate = rate
+    var transitionUpcomingItem: PlayableItem? { upcomingItem }
+
+    var transitionCurrentEnd: TimeInterval? { active.current?.effectiveEnd }
+
+    var transitionUpcomingDuration: TimeInterval? {
+        if let queued = active.queued, queued.item.id == upcomingItem?.id, let length = queued.duration { return length }
+        return upcomingItem?.duration
     }
-}
 
-func mixInProgressChanged(_ inProgress: Bool) {
-    if isSmartMixInProgress != inProgress { isSmartMixInProgress = inProgress }
-}
-
-func transitionWindowChanged(_ window: TransitionWindow?) {
-    if transitionWindow != window { transitionWindow = window }
-}
-
-public var videoTransitionHandler: VideoTransitionHandling? {
-    get { crossfade.videoTransitionHandler }
-    set { crossfade.videoTransitionHandler = newValue }
+    var crossfadeSeconds: TimeInterval { crossfadeDuration }
+    var automixActive: Bool { automixEnabled }
+    var sleepsAfterCurrentTrack: Bool { sleepTimer?.afterTrack == true }
+    var playbackSpeed: Float { rate }
+    var now: TimeInterval { clock.now }
 }
