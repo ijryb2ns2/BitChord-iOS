@@ -1,15 +1,43 @@
-func handOffToStandby() {
-    let outgoing = active
-    let incoming = standby
-    active = incoming
-    standby = outgoing
-    // The outgoing deck runs up to its track's natural end and stops there, which the controller
-    // reads as the tail being spent. It was told so long before (`blendsNext`); from here on its
-    // queued copy is nobody's, and nothing may send it on into the track playing on the other deck.
-    outgoing.stopAdvancingToQueued()
-    updateAdvancePolicy()
-    guard let entry = incoming.current else { return }
-    PlaybackLog.debug("handoff at cue=\(incoming.position)s out=\(outgoing.position)s", about: entry.item.trackID)
-    itemBecameCurrent(entry.item, reason: .crossfade)
-    entryBecameCurrent(entry)
+func retire(_ deck: TransitionDeck) {
+    guard let deck = deck as? PlaybackDeck else { return }
+    if deck === standby { armTask?.cancel() }
+    deck.retire(rate: rate)
+}
+
+func setRate(_ rate: Float, on deck: TransitionDeck) {
+    (deck as? PlaybackDeck)?.rate = rate
+}
+
+func finishSleepFade(on deck: TransitionDeck) {
+    deck.playWhenReady = false
+    deck.volume = 1
+    if (deck as? PlaybackDeck) === active {
+        setPlayWhenReady(false)
+        updatePlayingState()
+        publishNowPlaying()
+        checkpoint()
+    }
+    cancelSleepTimer()
+}
+
+func transitionStateChanged(isTransitioning: Bool) {
+    self.isTransitioning = isTransitioning
+    // A speed change that arrived mid-transition lands now.
+    if !isTransitioning {
+        active.rate = rate
+        standby.rate = rate
+    }
+}
+
+func mixInProgressChanged(_ inProgress: Bool) {
+    if isSmartMixInProgress != inProgress { isSmartMixInProgress = inProgress }
+}
+
+func transitionWindowChanged(_ window: TransitionWindow?) {
+    if transitionWindow != window { transitionWindow = window }
+}
+
+public var videoTransitionHandler: VideoTransitionHandling? {
+    get { crossfade.videoTransitionHandler }
+    set { crossfade.videoTransitionHandler = newValue }
 }
