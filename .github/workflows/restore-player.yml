@@ -1,8 +1,9 @@
 name: Restore PlayerController
 
-# One-shot repair: the PlayerController.swift on nightly was overwritten with a stub. The
-# complete implementation still lives on the reference branches, so copy that exact blob back
-# and commit it. The commit this produces has no skip flag, so CircleCI builds it.
+# One-shot repair: PlayerController.swift on nightly was overwritten with a stub. The last complete
+# implementation is still in history at 1663b9015, and the video callback fix lives in
+# scripts/restore/player-callback.patch, so this puts the two back together and commits the result.
+# The commit it pushes has no skip flag, so CircleCI builds it.
 
 on:
   push:
@@ -24,13 +25,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: nightly
+          fetch-depth: 0
 
-      - name: Take the complete file from the reference branch
+      - name: Put the complete file back
         run: |
-          git fetch --depth=1 origin ci/refused-new
-          git checkout FETCH_HEAD -- App/BitChord/Services/PlayerController.swift
+          git checkout 1663b901522b78343cd77829c4dc06209a1a1b4c -- App/BitChord/Services/PlayerController.swift
+          git apply scripts/restore/player-callback.patch
           wc -c App/BitChord/Services/PlayerController.swift
-          grep -c 'currentSong' App/BitChord/Services/PlayerController.swift
+          grep -c currentSong App/BitChord/Services/PlayerController.swift
 
       - name: Commit it onto nightly
         run: |
