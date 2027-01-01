@@ -200,7 +200,9 @@ struct VideoStagePlayer: View {
                     .padding(.bottom, 6)
                 LyricsPanel()
                     .padding(.horizontal, compact ? 18 : 26)
+                    .frame(maxHeight: .infinity, alignment: .top)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
             .transition(.opacity)
         case .queue:
             QueuePanel()
