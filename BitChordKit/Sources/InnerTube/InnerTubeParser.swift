@@ -1179,7 +1179,7 @@ public enum InnerTubeParser {
             return nil
         }
         // The toggle carries the answer directly: a button that is *shown* toggled is one whose
-        // release is already saved.
+        /// release is already saved.
         return LibraryState(playlistId: playlistId, saved: save.s("isToggled") == "true")
     }
 
@@ -1271,6 +1271,14 @@ public enum InnerTubeParser {
         default: break
         }
         if rowType == "video" { return true }
+        // The row names the label's own cut in the title: "X (Official Video)", "Official MV".
+        // Search results often leave the musicVideoType out, so without this a row that plainly is
+        // the video opened as an audio sleeve, as if the listener still had to convert it.
+        let titleWords = title.lowercased()
+        if titleWords.contains("official video") || titleWords.contains("official mv")
+            || titleWords.contains("official music video") {
+            return true
+        }
         // A wide thumbnail on its own is not a music video: audio uploads, lyric sheets and fan
         // uploads all ship 16:9 art, and marking those as pictures put a video deck behind tracks
         // that have no picture. So the fallback also wants the row to say so in words.
