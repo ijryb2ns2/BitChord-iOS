@@ -14,20 +14,6 @@ jobs:
     steps:
       - checkout
 
-      # Temporary repair while PlayerController.swift on this branch is still a stub: take the last
-      # complete file out of history and re-apply the video callback fix. Once the real file is
-      # committed this does nothing.
-      - run:
-          name: Restore PlayerController
-          command: |
-            SIZE=$(wc -c < App/BitChord/Services/PlayerController.swift)
-            echo "PlayerController.swift is $SIZE bytes"
-            if [ "$SIZE" -lt 20000 ]; then
-              git checkout 1663b901522b78343cd77829c4dc06209a1a1b4c -- App/BitChord/Services/PlayerController.swift
-              git apply scripts/restore/player-callback.patch
-              wc -c App/BitChord/Services/PlayerController.swift
-            fi
-
       - run:
           name: Pick the newest Xcode on the image
           command: |
