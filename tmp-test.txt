@@ -1,3 +1,8 @@
-arm \(item.id) failed: \(error)
-backtick `blendsNext`
-quote "x"
+extension A: B {
+    var x: Int { 1 }
+    func f() {
+        Task { [weak self] in
+            guard let self else { return }
+        }
+    }
+}
