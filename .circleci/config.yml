@@ -14,23 +14,33 @@ jobs:
     steps:
       - checkout
 
-      # Temporary repair: PlayerController.swift on this branch was overwritten with a stub.
-      # The complete file still lives on ci/playback-only, so copy that exact blob back and
-      # commit it once. The commit starts a fresh build, which finds it already correct.
+      # Temporary repair: PlayerController.swift on this branch was overwritten with a stub. The
+      # last complete implementation is still in history at 1663b9015, so take that file back and
+      # re-apply the video-transition callback fix on top of it.
       - run:
           name: Restore PlayerController
           command: |
-            git fetch origin refs/heads/ci/playback-only:refs/remotes/origin/ci-playback-only
-            git checkout origin/ci-playback-only -- App/BitChord/Services/PlayerController.swift
+            set -e
+            git checkout 1663b901522b78343cd77829c4dc06209a1a1b4c -- App/BitChord/Services/PlayerController.swift
+            python3 - <<'PY'
+            path = "App/BitChord/Services/PlayerController.swift"
+            src = open(path).read()
+            old = '''        self.video.onIncomingVideoFailed = { [weak self] videoId, _ in
+                        guard let self, self.videoTransitionStatus != .idle else { return }
+                        let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
+                        self.showVideoTransitionFailure(for: itemID)
+                        DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")'''
+            new = '''        self.video.onIncomingVideoFailed = { [weak self] videoId, error in
+                        Task { @MainActor [weak self] in
+                        guard let self, self.videoTransitionStatus != .idle else { return }
+                        let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
+                        self.showVideoTransitionFailure(for: itemID)
+                        DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId), error: \(String(describing: error))")'''
+            print("patch applied:", old in src)
+            if old in src:
+                open(path, "w").write(src.replace(old, new, 1))
+            PY
             wc -c App/BitChord/Services/PlayerController.swift
-            if git diff --cached --quiet; then
-              echo "PlayerController already complete on this branch"
-            else
-              git add App/BitChord/Services/PlayerController.swift
-              git -c user.name="BitChord restore" -c user.email="restore@users.noreply.github.com" \
-                commit -m "Restore complete PlayerController implementation"
-              git push origin HEAD:nightly || echo "push refused by the checkout key"
-            fi
 
       - run:
           name: Pick the newest Xcode on the image
