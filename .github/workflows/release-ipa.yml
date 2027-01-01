@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release tag, e.g. v1.3.1-30
+        description: 'Release tag, e.g. v1.3.1-30'
         required: true
 
 permissions:
@@ -23,8 +23,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VERSION: v1.3.1-30
-  SUMMARY: PlayerController.swift is whole again: the complete playback implementation is back and the IPA builds from a clean tree.
+  VERSION: 'v1.3.1-30'
+  SUMMARY: 'PlayerController.swift is whole again: the complete playback implementation is back and the IPA builds from a clean tree.'
 
 jobs:
   release:
@@ -42,16 +42,13 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "CircleCI build $BUILD"
 
-      - name: Download the IPA and its checksum
+      - name: Download the IPA
         run: |
           BUILD='${{ steps.build.outputs.build }}'
           IPA_URL=$(curl -s "https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS/$BUILD/artifacts" \
             | jq -r '.[] | select(.path | endswith(".ipa")) | .url' | head -1)
-          SHA_URL=$(curl -s "https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS/$BUILD/artifacts" \
-            | jq -r '.[] | select(.path | endswith(".sha256")) | .url' | head -1)
           curl -sSL -o "BitChord-${VERSION#v}.ipa" "$IPA_URL"
-          curl -sSL -o "BitChord-${VERSION#v}.ipa.sha256" "$SHA_URL" || true
-          ls -l
+          ls -l "BitChord-${VERSION#v}.ipa"
           shasum -a 256 "BitChord-${VERSION#v}.ipa"
 
       - name: Publish the release
