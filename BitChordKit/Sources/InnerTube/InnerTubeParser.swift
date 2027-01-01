@@ -1179,7 +1179,7 @@ public enum InnerTubeParser {
             return nil
         }
         // The toggle carries the answer directly: a button that is *shown* toggled is one whose
-        /// release is already saved.
+        // release is already saved.
         return LibraryState(playlistId: playlistId, saved: save.s("isToggled") == "true")
     }
 
