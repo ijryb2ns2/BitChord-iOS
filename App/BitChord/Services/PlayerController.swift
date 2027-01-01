@@ -361,7 +361,107 @@ final class PlayerController {
     /// The Shuffle button on an album or playlist page: the list plays shuffled, from a random track.
     @discardableResult
     func shufflePlay(_ songs: [Song], source: QueueSource? = nil) -> QueueEditResult {
-        let result = queue.shufflePlay(songs, source: source)
-        announce(result)
+        guard !songs.isEmpty else { return .ignored }
+        queue.enableShuffleForNextQueue()
+        return play(songs, startAt: Int.random(in: songs.indices), source: source)
+    }
+
+    /// "Start radio": replaces the queue with YouTube Music's radio for `song`.
+    @discardableResult
+    func startRadio(from song: Song) async -> RadioStartResult {
+        let result = await queue.startRadio(from: song)
+        switch result {
+        case .started(let name): notice = QueueNotice(message: L10n.radioStarted(name), symbol: AppSymbol.radio)
+        case .failed: notice = QueueNotice(message: L10n.couldntLoadTracks, symbol: AppSymbol.error)
+        case .refusedByHost: notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
+        case .superseded, .unavailable: break
+        }
         return result
     }
+
+    // MARK: - Queue edits
+
+    @discardableResult
+    func playNext(_ songs: [Song]) -> QueueEditResult {
+        let result = songs.count == 1 ? queue.playNext(songs[0]) : queue.queueSongs(songs, next: true)
+        announce(result, next: true)
+        return result
+    }
+
+    @discardableResult
+    func addToQueue(_ songs: [Song]) -> QueueEditResult {
+        let result = songs.count == 1 ? queue.addToQueue(songs[0]) : queue.queueSongs(songs, next: false)
+        announce(result, next: false)
+        return result
+    }
+
+    /// A swipe on a song row: play next or add to queue, per the swipe setting.
+    @discardableResult
+    func queueFromSwipe(_ song: Song) -> QueueEditResult {
+        let result = queue.queueFromSwipe(song)
+        announce(result, next: settings.swipeToPlayNext)
+        return result
+    }
+
+    @discardableResult
+    func jump(to index: Int) -> QueueEditResult { refusalNotice(queue.jump(to: index)) }
+
+    @discardableResult
+    func move(from: Int, to: Int) -> QueueEditResult { refusalNotice(queue.moveInQueue(from: from, to: to)) }
+
+    @discardableResult
+    func remove(at index: Int) -> QueueEditResult { refusalNotice(queue.removeFromQueue(at: index)) }
+
+    @discardableResult
+    func clearQueue() -> QueueEditResult { refusalNotice(queue.clearUserQueue()) }
+
+    // MARK: - Transport
+
+    func togglePlayPause() {
+        if engine.playWhenReady { pause() } else { play() }
+    }
+
+    func play() {
+        guard currentSong != nil else { return }
+        if let partyTransport, isInParty {
+            Task { @MainActor [weak self] in
+                guard await partyTransport(true) == false else { return }
+                self?.playNow()
+            }
+            return
+        }
+        playNow()
+    }
+
+    private func playNow() {
+        guard currentSong != nil else { return }
+        if engine.currentItem == nil, let song = currentSong {
+            // Restored or failed before it ever opened: load it now.
+            engine.load(sources.item(for: song), startingAt: 0, playWhenReady: true)
+            return
+        }
+        if engine.hasEnded {
+            // Replaying a queue that ran out goes through the queue, or a late AutoPlay batch
+            // would start over the replay (PlaybackQueue report, known gaps).
+            followingEngine = true
+            queue.seek(toItem: queue.state.currentIndex)
+            followingEngine = false
+            engine.seek(to: 0)
+        }
+        engine.play()
+        if let song = currentSong { syncVideo(for: song, position: engine.position, isPlaying: true) }
+    }
+
+    func pause() {
+        musicOnlyHold = nil
+        if let partyTransport, isInParty {
+            // A listener in a locked party pauses their own device only; anyone else's pause is
+            // published to the party.
+            Task { @MainActor [weak self] in
+                guard await partyTransport(false) == false else { return }
+                self?.engine.pause()
+            }
+            return
+        }
+        engine.pause()
+        if let song = currentSong { syncVideo(for: song, position: engine.position, isP
