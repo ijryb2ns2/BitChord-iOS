@@ -1,0 +1,42 @@
+name: Restore PlayerController
+
+# One-shot repair: the PlayerController.swift on nightly was overwritten with a stub. The
+# complete implementation still lives on the reference branches, so copy that exact blob back
+# and commit it. The commit this produces has no skip flag, so CircleCI builds it.
+
+on:
+  push:
+    branches: [nightly]
+    paths:
+      - '.github/workflows/restore-player.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: restore-player
+  cancel-in-progress: true
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nightly
+
+      - name: Take the complete file from the reference branch
+        run: |
+          git fetch --depth=1 origin ci/refused-new
+          git checkout FETCH_HEAD -- App/BitChord/Services/PlayerController.swift
+          wc -c App/BitChord/Services/PlayerController.swift
+          grep -c 'currentSong' App/BitChord/Services/PlayerController.swift
+
+      - name: Commit it onto nightly
+        run: |
+          git config user.name "BitChord restore"
+          git config user.email "restore@users.noreply.github.com"
+          git add App/BitChord/Services/PlayerController.swift
+          git diff --cached --stat
+          git commit -m "Restore complete PlayerController implementation"
+          git push origin HEAD:nightly
