@@ -1,29 +1,32 @@
 diff --git a/App/BitChord/Services/PlayerController.swift b/App/BitChord/Services/PlayerController.swift
-index 2c7e868..f45b582 100644
+index 2c7e868..125ab89 100644
 --- a/App/BitChord/Services/PlayerController.swift
 +++ b/App/BitChord/Services/PlayerController.swift
-@@ -209,17 +209,19 @@ final class PlayerController {
-             self.engine.audioProcessingDidChange()
+@@ -210,19 +210,26 @@ final class PlayerController {
          }
          bindSettings()
          bindQueue()
          bindMusicOnlyConversion()
          engine.videoTransitionHandler = self
--        self.video.onIncomingVideoFailed = { [weak self] videoId, _ in
+         self.video.onIncomingVideoFailed = { [weak self] videoId, _ in
 -            guard let self, self.videoTransitionStatus != .idle else { return }
 -            let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
 -            self.showVideoTransitionFailure(for: itemID)
 -            DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")
-+        self.video.onIncomingVideoFailed = { [weak self] videoId, error in
-+            Task { @MainActor [weak self] in
-+                guard let self, self.videoTransitionStatus != .idle else { return }
-+                let itemID = self.queue.songs.first { $0.videoId == videoId }?.id
-+                self.showVideoTransitionFailure(for: itemID)
-+                DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId), error: \(String(describing: error))")
-+            }
++            guard let self else { return }
++            self.videoIncomingFailure(videoId)
          }
      }
  
++    /// An incoming video failed while a transition was in flight: surface it on the transition
++    /// status instead of leaving the deck on a black frame.
++    private func videoIncomingFailure(_ videoId: String) {
++        guard videoTransitionStatus != .idle else { return }
++        let itemID = queue.songs.first { $0.videoId == videoId }?.id
++        showVideoTransitionFailure(for: itemID)
++        DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")
++    }
++
      // MARK: - What the UI reads
  
      var queueState: PlaybackQueueState { queue.state }
