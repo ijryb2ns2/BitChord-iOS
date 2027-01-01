@@ -1,4 +1,8 @@
 extension AudioPlayerEngine: CrossfadeHost {
     var activeTransitionDeck: TransitionDeck { active }
     var standbyTransitionDeck: TransitionDeck { standby }
+    var transitionCurrentItem: PlayableItem? {
+        guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
+        return entry.item
+    }
 }
