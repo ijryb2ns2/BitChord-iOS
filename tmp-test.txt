@@ -11,4 +11,9 @@ extension AudioPlayerEngine: CrossfadeHost {
         if let queued = active.queued, queued.item.id == upcomingItem?.id, let length = queued.duration { return length }
         return upcomingItem?.duration
     }
+    var crossfadeSeconds: TimeInterval { crossfadeDuration }
+    var automixActive: Bool { automixEnabled }
+    var sleepsAfterCurrentTrack: Bool { sleepTimer?.afterTrack == true }
+    var playbackSpeed: Float { rate }
+    var now: TimeInterval { clock.now }
 }
