@@ -1,3 +1,4 @@
 extension AudioPlayerEngine: CrossfadeHost {
     var activeTransitionDeck: TransitionDeck { active }
+    var standbyTransitionDeck: TransitionDeck { standby }
 }
