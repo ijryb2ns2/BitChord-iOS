@@ -280,4 +280,88 @@ final class PlayerController {
     /// for spatial rendering.
     var signalPath: PlaybackSignalPath? { engine.signalPath }
     var sleepTimer: SleepTimerState? { engine.sleepTimer }
-    var speed: Float { engine
+    var speed: Float { engine.rate }
+    var isTransitioning: Bool { engine.isTransitioning }
+    /// Karaoke is only available while the current source is routed through the DSP tap.
+    var isPureAudioProcessingBypassed: Bool {
+        signalPath != .processed && signalPath != .bitTransparent
+    }
+    /// Where Automix's analysis of the playing pair stands (analysing / analysed / failed…)
+    /// and what the planner decided, for stats for nerds. Nil until Automix is first asked.
+    var automixPair: AutomixPairStatus? {
+        guard let pair = automix?.pairStatus, pair.currentId == currentSong?.videoId else { return nil }
+        return pair
+    }
+    /// The Automix window on the scrubber (fractions of the track), once both sides are measured.
+    var transitionWindow: TransitionWindow? { engine.transitionWindow }
+    /// The playing track's quality upgrade, for the Now Playing badge ("Upgrading quality"). Nil
+    /// when nothing is being or was upgraded for it.
+    var qualityUpgrade: QualityUpgradeStatus? {
+        guard let status = qualityUpgrades?.status, status.videoId == currentSong?.videoId else { return nil }
+        return status
+    }
+    var isSmartMixInProgress: Bool { engine.isSmartMixInProgress }
+    var videoAutomixStatus: VideoAutomixStatus { videoTransitionStatus }
+
+    var pipelineStatus: PipelineStatus {
+        guard currentSong != nil, engine.currentItem != nil else { return .idle }
+        if let error = engine.lastError, !engine.isPlaying, engine.lastError?.itemID == engine.currentItem?.id {
+            return .failed(error.message)
+        }
+        if engine.hasEnded { return .ended }
+        if engine.isPlaying { return .playing }
+        if engine.isBuffering { return currentStream == nil && !isLocalItem ? .resolving : .buffering }
+        return .paused
+    }
+
+    private var isLocalItem: Bool {
+        guard let song = currentSong else { return false }
+        return PlaybackSourceFactory.localFileURL(of: song) != nil || sources.savedFile(song) != nil
+    }
+
+    /// The like status of `song` (the current track by default), as this device last knew it.
+    func likeStatus(of song: Song? = nil) -> LikeStatus {
+        guard let song = song ?? currentSong else { return .indifferent }
+        return likeState.status(for: song.videoId) ?? .indifferent
+    }
+
+    // MARK: - Starting playback
+
+    /// Plays `songs` (an album, playlist, artist's songs, history…) from `startAt`, with the rest of
+    /// the list around it as context. `source` names where it was started, for "Playing from".
+    @discardableResult
+    func play(_ songs: [Song], startAt index: Int = 0, source: QueueSource? = nil) -> QueueEditResult {
+        // A Spotify page lists tracks not yet found on YouTube Music (or never found); those can't
+        // be queued, so the rest play in their order, and choosing one plays nothing
+        // (MainActivity's `playFrom`).
+        if songs.indices.contains(index), songs[index].isUnresolvedSpotify { return .ignored }
+        let skipped = songs.prefix(max(index, 0)).filter(\.isUnresolvedSpotify).count
+        let songs = songs.playable
+        guard !songs.isEmpty else { return .ignored }
+        let index = index - skipped
+        let result: QueueEditResult
+        if let source {
+            result = queue.playFrom(songs, index: index, source: source)
+        } else {
+            result = queue.play(songs, index: index)
+        }
+        announce(result)
+        return result
+    }
+
+    /// A song picked on its own (a search hit, a home card, a shared link): it plays, the user's
+    /// queue follows, and AutoPlay carries on from it.
+    @discardableResult
+    func playSong(_ song: Song, source: QueueSource) -> QueueEditResult {
+        let result = queue.playSong(song, source: source)
+        announce(result)
+        return result
+    }
+
+    /// The Shuffle button on an album or playlist page: the list plays shuffled, from a random track.
+    @discardableResult
+    func shufflePlay(_ songs: [Song], source: QueueSource? = nil) -> QueueEditResult {
+        let result = queue.shufflePlay(songs, source: source)
+        announce(result)
+        return result
+    }
