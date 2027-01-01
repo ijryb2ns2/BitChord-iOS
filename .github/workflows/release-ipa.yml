@@ -1,0 +1,65 @@
+name: Release IPA
+
+# Publishes the IPA CircleCI just built as a GitHub release, the same way v1.3.1-20 to -29 were
+# published: the tag is the release name, the IPA is renamed to match, and the body is one line
+# saying what changed. The CircleCI artifact is public, so nothing else has to be passed in.
+
+on:
+  push:
+    branches: [nightly]
+    paths:
+      - '.github/workflows/release-ipa.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag, e.g. v1.3.1-30
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-ipa
+  cancel-in-progress: true
+
+env:
+  VERSION: v1.3.1-30
+  SUMMARY: PlayerController.swift is whole again: the complete playback implementation is back and the IPA builds from a clean tree.
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nightly
+
+      - name: Take the newest successful build
+        id: build
+        run: |
+          BUILD=$(curl -s 'https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS?limit=20' \
+            | jq -r '[.[] | select(.status == "success" and .branch == "nightly")][0].build_num')
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "CircleCI build $BUILD"
+
+      - name: Download the IPA and its checksum
+        run: |
+          BUILD='${{ steps.build.outputs.build }}'
+          IPA_URL=$(curl -s "https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS/$BUILD/artifacts" \
+            | jq -r '.[] | select(.path | endswith(".ipa")) | .url' | head -1)
+          SHA_URL=$(curl -s "https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS/$BUILD/artifacts" \
+            | jq -r '.[] | select(.path | endswith(".sha256")) | .url' | head -1)
+          curl -sSL -o "BitChord-${VERSION#v}.ipa" "$IPA_URL"
+          curl -sSL -o "BitChord-${VERSION#v}.ipa.sha256" "$SHA_URL" || true
+          ls -l
+          shasum -a 256 "BitChord-${VERSION#v}.ipa"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$VERSION" \
+            "BitChord-${VERSION#v}.ipa" \
+            --target nightly \
+            --title "$VERSION" \
+            --notes "$SUMMARY"
