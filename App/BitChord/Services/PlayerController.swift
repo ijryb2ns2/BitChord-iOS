@@ -306,177 +306,218 @@ final class PlayerController {
         if let error = engine.lastError, !engine.isPlaying, engine.lastError?.itemID == engine.currentItem?.id {
             return .failed(error.message)
         }
-        if engine.isBuffering || engine.playWhenReady {
-            return engine.isPlaying ? .buffering : .resolving
+        if engine.hasEnded { return .ended }
+        if engine.isPlaying { return .playing }
+        if engine.isBuffering { return currentStream == nil && !isLocalItem ? .resolving : .buffering }
+        return .paused
+    }
+
+    private var isLocalItem: Bool {
+        guard let song = currentSong else { return false }
+        return PlaybackSourceFactory.localFileURL(of: song) != nil || sources.savedFile(song) != nil
+    }
+
+    /// The like status of `song` (the current track by default), as this device last knew it.
+    func likeStatus(of song: Song? = nil) -> LikeStatus {
+        guard let song = song ?? currentSong else { return .indifferent }
+        return likeState.status(for: song.videoId) ?? .indifferent
+    }
+
+    // MARK: - Starting playback
+
+    /// Plays `songs` (an album, playlist, artist's songs, history…) from `startAt`, with the rest of
+    /// the list around it as context. `source` names where it was started, for "Playing from".
+    @discardableResult
+    func play(_ songs: [Song], startAt index: Int = 0, source: QueueSource? = nil) -> QueueEditResult {
+        // A Spotify page lists tracks not yet found on YouTube Music (or never found); those can't
+        // be queued, so the rest play in their order, and choosing one plays nothing
+        // (MainActivity's `playFrom`).
+        if songs.indices.contains(index), songs[index].isUnresolvedSpotify { return .ignored }
+        let skipped = songs.prefix(max(index, 0)).filter(\.isUnresolvedSpotify).count
+        let songs = songs.playable
+        guard !songs.isEmpty else { return .ignored }
+        let index = index - skipped
+        let result: QueueEditResult
+        if let source {
+            result = queue.playFrom(songs, index: index, source: source)
+        } else {
+            result = queue.play(songs, index: index)
         }
-        return engine.isPlaying ? .playing : .paused
+        announce(result)
+        return result
     }
 
-    var isMusicOnly: Bool {
-        get { settings.preferMusicOnly }
-        set { settings.preferMusicOnly = newValue }
-    }
-    var isLyricsVisible: Bool { lyricsVisible }
-    var currentVideoId: String? { video.currentVideoId }
-    var videoPlayer: AVPlayer? { video.player }
-    var videoLayer: AVPlayerLayer? { video.layer }
-    var incomingVideoId: String? { video.incomingVideoId }
-    var incomingVideoLayer: AVPlayerLayer? { video.incomingLayer }
-    var videoTransitionProgress: Double { video.transitionProgress }
-    var isVideoReady: Bool { video.state == .ready }
-    var videoErrorMessage: String? {
-        if case .unavailable(let message) = video.state { return message }
-        return nil
-    }
-    var versionSwitchingSongId: String? { swappingSongID }
-    var swapProgress: Double { swapProgressValue }
-    var versionSwapError: String? { versionSwapErrorMessage }
-    var currentItem: PlayableItem? { queue.currentItem }
-    var queueItems: [PlayableItem] { queue.items }
-    var queueSource: QueueSource { queue.source }
-    var queueTitle: String? { queue.title }
-    var canSkipNext: Bool { queue.canSkipNext }
-    var canSkipPrevious: Bool { queue.canSkipPrevious }
-    var hasActiveQueue: Bool { !queue.items.isEmpty }
-    var isLocalItem: Bool { currentItem?.isLocal == true }
-
-    // MARK: - Playback actions
-
-    func playQueue(_ items: [PlayableItem], startAt index: Int = 0, source: QueueSource = .unknown, title: String? = nil) {
-        queue.replace(items, startAt: index, source: source, title: title)
-        queue.playIndex(index)
+    /// A song picked on its own (a search hit, a home card, a shared link): it plays, the user's
+    /// queue follows, and AutoPlay carries on from it.
+    @discardableResult
+    func playSong(_ song: Song, source: QueueSource) -> QueueEditResult {
+        let result = queue.playSong(song, source: source)
+        announce(result)
+        return result
     }
 
-    func playNow(_ item: PlayableItem, source: QueueSource = .unknown, title: String? = nil) {
-        playQueue([item], startAt: 0, source: source, title: title)
+    /// The Shuffle button on an album or playlist page: the list plays shuffled, from a random track.
+    @discardableResult
+    func shufflePlay(_ songs: [Song], source: QueueSource? = nil) -> QueueEditResult {
+        guard !songs.isEmpty else { return .ignored }
+        queue.enableShuffleForNextQueue()
+        return play(songs, startAt: Int.random(in: songs.indices), source: source)
     }
 
-    func playSong(_ song: Song, source: QueueSource = .unknown, title: String? = nil) {
-        playNow(PlayableItem(song: song), source: source, title: title)
+    /// "Start radio": replaces the queue with YouTube Music's radio for `song`.
+    @discardableResult
+    func startRadio(from song: Song) async -> RadioStartResult {
+        let result = await queue.startRadio(from: song)
+        switch result {
+        case .started(let name): notice = QueueNotice(message: L10n.radioStarted(name), symbol: AppSymbol.radio)
+        case .failed: notice = QueueNotice(message: L10n.couldntLoadTracks, symbol: AppSymbol.error)
+        case .refusedByHost: notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
+        case .superseded, .unavailable: break
+        }
+        return result
+    }
+
+    // MARK: - Queue edits
+
+    @discardableResult
+    func playNext(_ songs: [Song]) -> QueueEditResult {
+        let result = songs.count == 1 ? queue.playNext(songs[0]) : queue.queueSongs(songs, next: true)
+        announce(result, next: true)
+        return result
+    }
+
+    @discardableResult
+    func addToQueue(_ songs: [Song]) -> QueueEditResult {
+        let result = songs.count == 1 ? queue.addToQueue(songs[0]) : queue.queueSongs(songs, next: false)
+        announce(result, next: false)
+        return result
+    }
+
+    /// A swipe on a song row: play next or add to queue, per the swipe setting.
+    @discardableResult
+    func queueFromSwipe(_ song: Song) -> QueueEditResult {
+        let result = queue.queueFromSwipe(song)
+        announce(result, next: settings.swipeToPlayNext)
+        return result
+    }
+
+    @discardableResult
+    func jump(to index: Int) -> QueueEditResult { refusalNotice(queue.jump(to: index)) }
+
+    @discardableResult
+    func move(from: Int, to: Int) -> QueueEditResult { refusalNotice(queue.moveInQueue(from: from, to: to)) }
+
+    @discardableResult
+    func remove(at index: Int) -> QueueEditResult { refusalNotice(queue.removeFromQueue(at: index)) }
+
+    @discardableResult
+    func clearQueue() -> QueueEditResult { refusalNotice(queue.clearUserQueue()) }
+
+    // MARK: - Transport
+
+    func togglePlayPause() {
+        if engine.playWhenReady { pause() } else { play() }
     }
 
     func play() {
-        guard queue.currentItem != nil else {
-            if let first = queue.items.first { queue.playIndex(0) }
+        guard currentSong != nil else { return }
+        if let partyTransport, isInParty {
+            Task { @MainActor [weak self] in
+                guard await partyTransport(true) == false else { return }
+                self?.playNow()
+            }
             return
         }
-        if queue.controlsLocked {
-            Task { await requestPartyTransport(playing: true) }
+        playNow()
+    }
+
+    private func playNow() {
+        guard currentSong != nil else { return }
+        if engine.currentItem == nil, let song = currentSong {
+            // Restored or failed before it ever opened: load it now.
+            engine.load(sources.item(for: song), startingAt: 0, playWhenReady: true)
             return
+        }
+        if engine.hasEnded {
+            // Replaying a queue that ran out goes through the queue, or a late AutoPlay batch
+            // would start over the replay (PlaybackQueue report, known gaps).
+            followingEngine = true
+            queue.seek(toItem: queue.state.currentIndex)
+            followingEngine = false
+            engine.seek(to: 0)
         }
         engine.play()
+        if let song = currentSong { syncVideo(for: song, position: engine.position, isPlaying: true) }
     }
 
     func pause() {
-        guard queue.currentItem != nil else { return }
-        if queue.controlsLocked {
-            Task { await requestPartyTransport(playing: false) }
+        musicOnlyHold = nil
+        if let partyTransport, isInParty {
+            // A listener in a locked party pauses their own device only; anyone else's pause is
+            // published to the party.
+            Task { @MainActor [weak self] in
+                guard await partyTransport(false) == false else { return }
+                self?.engine.pause()
+            }
             return
         }
         engine.pause()
+        if let song = currentSong { syncVideo(for: song, position: engine.position, isPlaying: false) }
     }
 
-    func togglePlayPause() {
-        if queue.controlsLocked {
-            Task { await requestPartyTransport(playing: !engine.isPlaying) }
-            return
-        }
-        engine.togglePlayPause()
+    /// Next. Returns false when there is nowhere to go or a party host holds the controls.
+    @discardableResult
+    func next() -> Bool {
+        refusalNotice(queue.skipToNext()) == .done
     }
 
-    private func requestPartyTransport(playing: Bool) async {
-        if await partyTransport?(playing) == true { return }
-        if playing { engine.play() } else { engine.pause() }
+    /// Previous: back a track within the first 10 s, otherwise to the start of this one.
+    @discardableResult
+    func previous() -> Bool {
+        refusalNotice(queue.skipToPrevious(positionMs: Int64(engine.position * 1_000))) == .done
     }
 
     func seek(to seconds: TimeInterval) {
-        guard let current = currentItem else { return }
-        let target = max(0, min(seconds, duration > 0 ? duration : seconds))
-        if queue.controlsLocked {
-            partySeekIntent?()
+        guard !controlsLocked else {
+            notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
+            return
         }
-        engine.seek(to: target)
-        queue.seekCurrent(to: target)
-        syncVideo(for: current.song, position: target, isPlaying: engine.isPlaying)
+        engine.seek(to: seconds)
+        // Here rather than in the checkpoint handler, which drops zeros: a seek to the start is real. The engine's
+        // position is the clamped target.
+        if let song = currentSong { lastCheckpointMs[Self.itemID(for: song)] = Int64(engine.position * 1_000) }
+        queue.recordPlayhead(positionMs: Int64(seconds * 1_000), isPlaying: engine.isPlaying)
+        if isInParty { partySeekIntent?() }
+        if let song = currentSong { syncVideo(for: song, position: engine.position, isPlaying: engine.isPlaying) }
     }
 
-    func skipForward(_ seconds: TimeInterval = 15) {
-        seek(to: position + seconds)
-    }
+    func toggleShuffle() { queue.toggleShuffle() }
+    func cycleRepeatMode() { queue.cycleRepeatMode() }
+    func setRepeatMode(_ mode: RepeatMode) { queue.setRepeatMode(mode) }
+    func toggleAutoplay() { queue.toggleAutoplay() }
 
-    func skipBackward(_ seconds: TimeInterval = 15) {
-        if position > 3 { seek(to: 0) } else { seek(to: max(0, position - seconds)) }
-    }
-
-    @discardableResult
-    func next() -> Bool {
-        guard queue.canSkipNext else { return false }
-        queue.next()
-        return true
-    }
-
-    @discardableResult
-    func previous() -> Bool {
-        guard queue.canSkipPrevious else { return false }
-        queue.previous()
-        return true
-    }
-
-    func jumpTo(index: Int) {
-        queue.jumpTo(index: index)
-    }
-
-    func jumpTo(item: PlayableItem) {
-        queue.jumpTo(item: item)
-    }
-
-    func removeFromQueue(_ item: PlayableItem) {
-        queue.remove(item)
-    }
-
-    func moveQueueItem(from source: Int, to destination: Int) {
-        queue.move(from: source, to: destination)
-    }
-
-    func clearQueue() {
-        queue.clear()
-        engine.stop()
-        video.stop()
-        lyrics = nil
-        lyricsError = nil
-        lyricsVisible = false
-        notifyObservers { $0.playbackDidStop() }
-    }
-
-    func toggleShuffle() {
-        queue.toggleShuffle()
-        settings.shuffleEnabled = queue.shuffleEnabled
-        showNotice(queue.shuffleEnabled ? L10n.shuffleOn : L10n.shuffleOff)
-    }
-
-    func cycleRepeatMode() {
-        queue.cycleRepeatMode()
-        settings.repeatMode = queue.repeatMode
-        showNotice(queue.repeatMode.label)
-    }
-
-    func setVolume(_ value: Float) {
-        engine.setVolume(max(0, min(1, value)))
-        settings.volume = engine.volume
-    }
-
+    /// Playback speed, 0.5×–2×, pitch kept. Persisted.
     func setSpeed(_ speed: Float) {
-        engine.setRate(speed)
+        settings.playbackSpeed = min(max(speed, AudioPlayerEngine.speedRange.lowerBound), AudioPlayerEngine.speedRange.upperBound)
     }
 
-    func toggleLyrics() {
-        lyricsVisible.toggle()
-        if lyricsVisible, lyrics == nil, !lyricsLoading { loadLyrics() }
+    // MARK: - Sleep timer
+
+    func startSleepTimer(minutes: Int) {
+        queue.sleepTimer?.cancel()
+        engine.startSleepTimer(.minutes(minutes))
     }
 
-    func toggleMusicOnly() {
-        settings.preferMusicOnly.toggle()
-        bindMusicOnlyConversion()
+    /// "End of this track". The queue's timer is armed too, so a track that ends the queue isn't
+    /// followed by an AutoPlay batch arriving late (PlaybackQueue's `trackDidFinish`).
+    func startSleepTimerAfterTrack() {
+        queue.sleepTimer?.startAfterTrack()
+        engine.startSleepTimer(.endOfTrack)
+    }
+
+    func cancelSleepTimer() {
+        queue.sleepTimer?.cancel()
+        engine.cancelSleepTimer()
     }
 
     // MARK: - Lyrics
@@ -486,6 +527,11 @@ final class PlayerController {
     var lyricsError: String?
     private var lyricsVisible = false
     private var lyricsTask: Task<Void, Never>?
+
+    func toggleLyrics() {
+        lyricsVisible.toggle()
+        if lyricsVisible, lyrics == nil, !lyricsLoading { loadLyrics() }
+    }
 
     private func loadLyrics() {
         guard let song = currentSong else { return }
