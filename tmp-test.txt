@@ -78,4 +78,20 @@ extension AudioPlayerEngine: CrossfadeHost {
         }
         cancelSleepTimer()
     }
+
+    func transitionStateChanged(isTransitioning: Bool) {
+        self.isTransitioning = isTransitioning
+        if !isTransitioning {
+            active.rate = rate
+            standby.rate = rate
+        }
+    }
+
+    func mixInProgressChanged(_ inProgress: Bool) {
+        if isSmartMixInProgress != inProgress { isSmartMixInProgress = inProgress }
+    }
+
+    func transitionWindowChanged(_ window: TransitionWindow?) {
+        if transitionWindow != window { transitionWindow = window }
+    }
 }
