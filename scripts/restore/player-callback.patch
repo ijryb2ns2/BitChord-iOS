@@ -1,5 +1,5 @@
 diff --git a/App/BitChord/Services/PlayerController.swift b/App/BitChord/Services/PlayerController.swift
-index 2c7e868..125ab89 100644
+index 2c7e868..c860e4d 100644
 --- a/App/BitChord/Services/PlayerController.swift
 +++ b/App/BitChord/Services/PlayerController.swift
 @@ -210,19 +210,26 @@ final class PlayerController {
@@ -22,7 +22,7 @@ index 2c7e868..125ab89 100644
 +    /// status instead of leaving the deck on a black frame.
 +    private func videoIncomingFailure(_ videoId: String) {
 +        guard videoTransitionStatus != .idle else { return }
-+        let itemID = queue.songs.first { $0.videoId == videoId }?.id
++        let itemID = queue.state.songs.first { $0.videoId == videoId }?.id
 +        showVideoTransitionFailure(for: itemID)
 +        DebugLog.w("Player", "incoming video failed during Automix transition: \(videoId)")
 +    }
