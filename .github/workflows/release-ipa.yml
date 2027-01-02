@@ -1,8 +1,9 @@
 name: Release IPA
 
-# Publishes the IPA CircleCI just built as a GitHub release, the same way v1.3.1-20 to -29 were
+# Publishes the IPA CircleCI just built as a GitHub release, the same way v1.3.1-20 to -30 were
 # published: the tag is the release name, the IPA is renamed to match, and the body is one line
 # saying what changed. The CircleCI artifact is public, so nothing else has to be passed in.
+# From 1.3.1-31 on the app builds from main, so this takes the newest successful main build.
 
 on:
   push:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag, e.g. v1.3.1-30'
+        description: 'Release tag, e.g. v1.3.1-31'
         required: true
 
 permissions:
@@ -21,8 +22,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VERSION: 'v1.3.1-30'
-  SUMMARY: 'PlayerController.swift is whole again: the complete playback implementation is back and the IPA builds from a clean tree.'
+  VERSION: 'v1.3.1-31'
+  SUMMARY: 'Video-to-MV preload and cache reuse (no re-fetch or stuck Loading video on reopen), full-bleed landscape video stage with lyrics reaching the bottom, and piecewise Range karaoke download.'
 
 jobs:
   release:
@@ -30,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: nightly
+          ref: main
 
       - name: Skip when this release already exists
         id: gate
@@ -49,7 +50,7 @@ jobs:
         id: build
         run: |
           BUILD=$(curl -s 'https://circleci.com/api/v1.1/project/github/ijryb2ns2/BitChord-iOS?limit=20' \
-            | jq -r '[.[] | select(.status == "success" and .branch == "nightly")][0].build_num')
+            | jq -r '[.[] | select(.status == "success" and .branch == "main")][0].build_num')
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "CircleCI build $BUILD"
 
@@ -70,6 +71,6 @@ jobs:
         run: |
           gh release create "$VERSION" \
             "BitChord-${VERSION#v}.ipa" \
-            --target nightly \
+            --target main \
             --title "$VERSION" \
             --notes "$SUMMARY"
