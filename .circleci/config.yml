@@ -56,4 +56,7 @@ jobs:
 workflows:
   ipa:
     jobs:
-      - ipa
+      - ipa:
+          filters:
+            branches:
+              ignore: nightly
