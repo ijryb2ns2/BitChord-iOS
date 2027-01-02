@@ -44,3 +44,4 @@ Tests for an area go in `App/BitChordTests/<Folder>`.
 ## Release notes
 
 - 1.3.1-30: video rows open as the video; live/remix uploads never fall back; the lyrics panel fills its column; the mini deck keeps its item while covered; video lyrics do not auto-follow; an official-video title flags the row.
+- 1.3.1-31: the landscape video stage fills the window under the system bars (no black band, lyrics run to the bottom); the music video is warmed before "Convert to video" (pairing + both picture rungs) and the decks keep their loaded item across closing the player and audio↔video switches; karaoke downloads its audio in ranged pieces with per-piece retries.

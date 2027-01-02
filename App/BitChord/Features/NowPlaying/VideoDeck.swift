@@ -73,10 +73,12 @@ final class VideoDeck {
     /// last one when it does not. Cheap to call repeatedly — a track already loaded is left alone.
     func track(_ song: Song?, following controller: PlayerController, keepItemWhenHidden: Bool = false) async {
         guard let song, song.isVideo else {
-            teardown(keepItem: keepItemWhenHidden)
+            // A song: the picture stops following but keeps its loaded item (a parked video the
+            // listener may switch straight back to), instead of resolving and buffering it again.
+            standDown()
             return
         }
-        if song.videoId == loadedVideoId {
+        if song.videoId == loadedVideoId, let item = player.currentItem, item.status != .failed {
             if !isFollowing { startFollowing(controller) }
             return
         }
@@ -89,6 +91,17 @@ final class VideoDeck {
         itemFailed = false
         isShowing = true
         stageNote = "Loading video…"
+        // A rung already resolved for this track (the prefetch while the song played as audio, or
+        // the bar's own prepare) opens straight away: going through 144p first only to swap it a
+        // moment later read as the stage loading twice.
+        if maxHeight > 144, let full = await resolver.cachedVideo(song.videoId, height: maxHeight) {
+            guard loadedVideoId == song.videoId else { return }
+            videoHeight = full.videoHeight
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset(for: full)))
+            player.isMuted = true
+            startFollowing(controller)
+            return
+        }
         do {
             // The small rung first: 144p is a few hundred kilobytes and puts a frame up in a
             // second or two, where the full rung's resolve and buffer is what made the stage sit
@@ -138,7 +151,13 @@ final class VideoDeck {
     /// opened is what made the stage sit black for so long. The loop is not started here — the
     /// picture waits at the audio's second until the player owns it.
     func prepare(_ song: Song?, following controller: PlayerController) async {
-        guard let song, song.isVideo, song.videoId != loadedVideoId, let resolver else { return }
+        guard let resolver else { return }
+        guard let song, song.isVideo else {
+            // The track is a song: the deck stands down but keeps its parked item.
+            if !isFollowing, loadedVideoId != nil, player.currentItem == nil { teardown() }
+            return
+        }
+        guard song.videoId != loadedVideoId else { return }
         loadedVideoId = song.videoId
         failure = nil
         itemFailed = false
@@ -197,6 +216,27 @@ final class VideoDeck {
         return "≤\(maxHeight)p"
     }
 
+    /// The player sheet closed. The picture stops following the sound and pauses, but the loaded
+    /// item stays: reopening the same track (or the bar's prepare) picks the same frames up
+    /// instead of resolving and buffering the video again.
+    func park() {
+        syncTask?.cancel()
+        syncTask = nil
+        isFollowing = false
+        player.pause()
+    }
+
+    /// Stops following and pauses, keeping whatever picture is loaded and which track it is:
+    /// while a song plays (or the sheet is down) the next ask for the same video finds it here.
+    func standDown() {
+        syncTask?.cancel()
+        syncTask = nil
+        isFollowing = false
+        player.pause()
+        isShowing = player.currentItem != nil
+        stageNote = nil
+    }
+
     func teardown(keepItem: Bool = false) {
         syncTask?.cancel()
         syncTask = nil
@@ -206,6 +246,8 @@ final class VideoDeck {
             // The bar's tile is hidden behind the open player: keep the already fetched item so
             // the moment the sheet closes it reappears on the same frame, instead of resolving a
             // fresh rung and going black while it looks again.
+            isShowing = player.currentItem != nil
+            stageNote = nil
             return
         }
         player.replaceCurrentItem(with: nil)
