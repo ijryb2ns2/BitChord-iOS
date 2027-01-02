@@ -9,10 +9,6 @@ on:
   push:
     branches: [nightly]
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Release tag, e.g. v1.3.1-31'
-        required: true
 
 permissions:
   contents: write
