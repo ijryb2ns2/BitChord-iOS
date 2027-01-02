@@ -310,6 +310,15 @@ public actor StreamResolver {
         throw lastError
     }
 
+    /// The picture rung already resolved for `videoId` at `maxHeight`, when its URL is still fresh.
+    /// Lets a deck that warmed the rung in the background open it straight away instead of asking
+    /// again (and lets the caller tell a warm track from a cold one).
+    public func cachedVideo(_ videoId: String, height maxHeight: Int) -> ResolvedYouTubeStream? {
+        guard let hit = videoRecent["\(videoId)@\(maxHeight)"],
+              now().timeIntervalSince(hit.at) < configuration.urlTTL else { return nil }
+        return hit.stream
+    }
+
     /// Keep a video rung for the next ask, dropping the oldest once there are more than the
     /// track count allows.
     private func rememberVideo(_ stream: ResolvedYouTubeStream, videoId: String, height: Int) {
