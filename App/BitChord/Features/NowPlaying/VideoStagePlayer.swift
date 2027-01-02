@@ -8,11 +8,19 @@ import SwiftUI
 /// The three states are the same stage with a different column: the lyrics take about a fifth of the
 /// window, the queue about half, and with neither the picture has the whole width. The quality chip
 /// stays in the corner in all three, because the reason to change the rung (a metered connection, a
-/// picture that stutters) does not depend on which panel is up.
+/// picture that stutters) does not depend on which panel is up. The stage itself fills the window
+/// under the system bars (insets pad only the chrome), so the picture and the frosted lyrics column
+/// reach every edge.
 struct VideoStagePlayer: View {
     let song: Song
     let model: NowPlayingModel
+    /// The whole window: the stage runs edge to edge under the system bars, and the safe-area
+    /// insets come in as numbers so the chrome can stay clear of the notch and home indicator.
+    /// Padding the whole stage by them instead left the picture and the frosted lyrics column
+    /// ending at the safe-area edge, with a black band under them and the words cut short of
+    /// the bottom of the screen.
     let size: CGSize
+    var insets = EdgeInsets()
 
     @Environment(PlayerController.self) private var player
     @Environment(AppRouter.self) private var router
@@ -178,8 +186,9 @@ struct VideoStagePlayer: View {
                             .accessibilityLabel(L10n.upNext)
                             .accessibilityIdentifier("nowPlaying.queue")
                         }
-                        .padding(.horizontal, gutter)
-                        .padding(.bottom, compact ? 8 : 14)
+                        .padding(.leading, gutter + insets.leading)
+                        .padding(.trailing, gutter + insets.trailing)
+                        .padding(.bottom, insets.bottom + (compact ? 8 : 14))
                     }
                 }
             }
@@ -202,12 +211,13 @@ struct VideoStagePlayer: View {
                     .padding(.horizontal, compact ? 18 : 26)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
+            .padding(.top, insets.top + (compact ? 8 : 14))
             .frame(maxHeight: .infinity, alignment: .top)
             .transition(.opacity)
         case .queue:
             QueuePanel()
                 .padding(.horizontal, compact ? 18 : 28)
-                .padding(.top, compact ? 8 : 18)
+                .padding(.top, insets.top + (compact ? 8 : 18))
                 .transition(.opacity)
         }
     }
@@ -280,7 +290,7 @@ struct VideoStagePlayer: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, compact ? 14 : 24)
+                .padding(.leading, (compact ? 14 : 24) + insets.leading)
                 .accessibilityLabel(L10n.close)
                 .accessibilityIdentifier("nowPlaying.close")
 
@@ -301,8 +311,8 @@ struct VideoStagePlayer: View {
                     .accessibilityLabel("Full screen")
                 }
             }
-            .padding(.top, compact ? 8 : 16)
-            .padding(.trailing, compact ? 14 : 24)
+            .padding(.top, insets.top + (compact ? 8 : 16))
+            .padding(.trailing, (compact ? 14 : 24) + insets.trailing)
             Spacer(minLength: 0)
         }
         .opacity(immersive ? 0.0 : 1.0)
