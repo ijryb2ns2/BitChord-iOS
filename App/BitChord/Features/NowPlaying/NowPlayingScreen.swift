@@ -48,8 +48,10 @@ struct NowPlayingScreen: View {
                         // again. A video whose picture is still loading keeps the stage and shows
                         // its artwork until the frames land.
                         if song.isVideo || song.isVideoOrigin {
-                            VideoStagePlayer(song: song, model: model, size: proxy.size)
-                                .safeAreaPadding(proxy.safeAreaInsets)
+                            // The stage fills the window under the system bars and pads its own
+                            // chrome by the insets: padding the whole stage by them left the
+                            // picture and the lyrics column ending above the home indicator.
+                            VideoStagePlayer(song: song, model: model, size: proxy.size, insets: proxy.safeAreaInsets)
                         } else {
                             LandscapePlayer(song: song, model: model, size: proxy.size)
                                 .safeAreaPadding(proxy.safeAreaInsets)
@@ -118,7 +120,10 @@ struct NowPlayingScreen: View {
         .task(id: "\(player.currentSong?.videoId ?? "")-\(player.currentSong?.isVideo == true)") {
             await app.videoDeck.track(player.currentSong, following: player)
         }
-        .onDisappear { app.videoDeck.teardown() }
+        // Closing the sheet stops the picture but keeps the loaded item while it is still this
+        // track's: tearing the deck down here made every reopen — and the tap that comes back
+        // through the same song — resolve and buffer the video all over again.
+        .onDisappear { app.videoDeck.park() }
         .task(id: PlayerArtworkLoader.url(for: player.currentSong)) {
             await model.artwork.load(PlayerArtworkLoader.url(for: player.currentSong))
         }
