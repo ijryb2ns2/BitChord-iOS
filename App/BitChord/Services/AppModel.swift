@@ -407,6 +407,7 @@ final class AppModel {
             guard let self else { return }
             _ = await self.repository.versionInfo(for: song)
             for next in following { _ = await self.repository.versionInfo(for: next) }
+            self.scheduleWarmMusicVideo(for: song)
         }
         alignment.publishStatus(to: player)
     }
@@ -554,7 +555,7 @@ final class AppModel {
         isInForeground = phase != .background
         if phase == .active {
             // Activation diagnostics. One cheap line per activation so a user's pasted log can answer:
-            // which build, which kind of in-app page was on top (for example the sign-in web view),
+            // which build is this, which kind of in-app page was on top (for example the sign-in web view),
             // whether the app published anything to the system, and where the audio is
             // routed. It is kept in Release builds, so it carries no titles, ids or device names.
             let top = router.path(for: router.selectedTab).last.map { route in
@@ -652,6 +653,36 @@ final class AppModel {
         // switch doing nothing on tracks whose video is a minute longer (the desktop's
         // `durationSec: null` for exactly this search).
         return await repository.resolveVideo(for: song, using: TrackMatcherVideoSearch())
+    }
+
+    /// Pulls a catalogue song's music video ahead of the "Convert to video" press, the way the PC
+    /// has the stream in hand before the switch: the pairing (remembered both ways with its time
+    /// map) and both rungs the picture opens with — 144p for the first frame and the player's
+    /// ceiling. By the time the switch is asked for the lookup is a memory read and the picture
+    /// opens from a URL the resolver already holds, so the press lands at once instead of sitting
+    /// on "Loading video…" while a fresh player response is fetched. A track with no video costs
+    /// nothing beyond the watch-queue ask versionInfo already made.
+    /// Only the track now playing is warmed: a skip cancels the last one's warm-up so a queue
+    /// dragged through quickly never stacks lookups behind it.
+    @ObservationIgnored private var warmVideoTask: Task<Void, Never>?
+
+    private func scheduleWarmMusicVideo(for song: Song) {
+        warmVideoTask?.cancel()
+        guard !song.isVideo, !song.videoId.isEmpty else { return }
+        warmVideoTask = Task { [weak self] in
+            guard let self else { return }
+            // The picture is a follower: let the track's own audio stream win the first moment.
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            guard let video = await self.repository.resolveVideo(for: song, using: TrackMatcherVideoSearch()),
+                  video.isVideo, !Task.isCancelled else { return }
+            _ = try? await self.streamResolver.resolveVideo(video.videoId, maxHeight: 144)
+            guard !Task.isCancelled else { return }
+            let ceiling = self.videoDeck.maxHeight
+            if ceiling > 144 {
+                _ = try? await self.streamResolver.resolveVideo(video.videoId, maxHeight: ceiling)
+            }
+        }
     }
 
     /// The Dolby Atmos switch, readable from the stream factory's background closures.
