@@ -40,3 +40,7 @@ Views read shared state from the environment: `AppModel`, `AppRouter`, `PlayerCo
 - `*.xcstrings` inside a folder: strings used only by that area.
 
 Tests for an area go in `App/BitChordTests/<Folder>`.
+
+## Release notes
+
+- 1.3.1-30: video rows open as the video; live/remix uploads never fall back; the lyrics panel fills its column; the mini deck keeps its item while covered; video lyrics do not auto-follow; an official-video title flags the row.
